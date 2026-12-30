@@ -2,6 +2,8 @@
 
 Android app that watches a net session filmed from behind the bowler and calls each shot: where the ball would have gone, where it would land and how many runs, against a field you set. This version plays a saved video at normal speed, exactly as a live camera would feed it. Live camera comes next.
 
+Scored videos are kept under Sessions. Tap a shot to replay it in slow motion with the ball's path. Keep the original video on the phone, because replays play from it.
+
 ## Run it
 **On your Pixel (the only place the speed means anything)**
 1. Turn on Developer options and USB debugging, plug the phone in and accept the prompt.
@@ -21,6 +23,7 @@ Use the `fast` variant for any timing. The normal `debug` one is several times s
 - `app` - screens, reading the video, timing.
 - `desktop` - the same core on a computer (needs ffmpeg):
   `gradlew :desktop:run --args="video.mp4 --feet 1090"` where 1090 is the picture row of the batter's feet.
+  Add `--mirror` to flip the picture and score it as a right-hander.
   `gradlew :desktop:selfTest` checks the maths against the Python version.
 - `testdata` - the clip and the expected answers.
 

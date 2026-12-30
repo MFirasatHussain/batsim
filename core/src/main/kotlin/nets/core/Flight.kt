@@ -23,6 +23,7 @@ internal val DRAG = .5 * 1.2 * .55 * Math.PI / 4 * BALL * BALL / .085
 data class Camera(
     val horizon: Double, val centre: Double = 480.0, val lens: Double = 1333.0, val height: Double = 1.27,
     val batter: Double = 6.7, val netLeft: Double = 1.65, val netRight: Double = 1.95, val roof: Double = 3.1,
+    val leftHanded: Boolean = true,
 ) {
     private val pitch = atan((horizon - H / 2) / lens)
     private val yaw = atan((centre - W / 2) / lens)
@@ -31,8 +32,11 @@ data class Camera(
     private val dx = centre - 480
     private val dy = horizon - horizon.coerceIn(768.0, 887.0)
 
-    fun nearBat(x: Double, y: Double) = x - dx > 330 && x - dx < 770 && y - dy > 680 && y - dy < 1200
-    fun onBody(x: Double, y: Double) = x - dx > 400 && x - dx < 620 && y - dy > 700 && y - dy < 1100
+    /** The zones were drawn for a left-hander, so a right-hander's are flipped about the middle of the pitch. */
+    private fun across(x: Double) = if (leftHanded) x - dx else 960 - (x - dx)
+
+    fun nearBat(x: Double, y: Double) = across(x) > 330 && across(x) < 770 && y - dy > 680 && y - dy < 1200
+    fun onBody(x: Double, y: Double) = across(x) > 400 && across(x) < 620 && y - dy > 700 && y - dy < 1100
 
     /** Point in metres (x right, y away from the camera, z up) to picture x, picture y and ball width in pixels. */
     fun see(x: Double, y: Double, z: Double, out: DoubleArray, o: Int) {

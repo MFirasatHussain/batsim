@@ -89,11 +89,11 @@ class Runner(
                     listener.finished(Report(n, p.cracks, answers, Timing.at(t.frame, .5), Timing.at(t.frame, .99), Timing.at(t.find, .5), Timing.at(t.solve, .5), if (n == 0) 0.0 else total / (n / FPS.toDouble()), worst, decodeMs))
                     return
                 }
-                joins[i.n]?.let { p.reset(i.n); p.camera = Camera(it) }
+                joins[i.n]?.let { p.reset(i.n); p.camera = Camera(it, leftHanded = camera.leftHanded) }
                 val a = System.nanoTime()
                 i.frame?.keep()                                                // so it can still be shown afterwards
                 val s = p.push(i.frame, i.sound)
-                val r = s?.let { Ground.play(it.flight, field()) }
+                val r = s?.let { Ground.play(it.flight, field(), camera.leftHanded) }
                 val took = (System.nanoTime() - a) / 1e9
                 // when this frame would have been finished with a live camera, counting any backlog
                 val came = (i.n + 1) / FPS.toDouble()

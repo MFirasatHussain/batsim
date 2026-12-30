@@ -118,10 +118,11 @@ object Ground {
         }
     }
 
-    /** Carries a flight on into open ground, then repeats it [reruns] times with the measuring error mixed in. */
-    fun play(f: Flight, field: Field, reruns: Int = 60, seed: Long = 1): Prediction {
+    /** Carries a flight on into open ground, then repeats it [reruns] times with the measuring error mixed in. Leg side is on the left of the picture for a left-hander. */
+    fun play(f: Flight, field: Field, leftHanded: Boolean = true, reruns: Int = 60, seed: Long = 1): Prediction {
+        val leg = if (leftHanded) -1.0 else 1.0
         fun speed(v: DoubleArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-        fun go(v: DoubleArray): List<Step> { val s = speed(v); return path(s, atan2(-v[0], -v[1]), asin(v[2] / s), max(.05, f.p[2]), field.boundary) }
+        fun go(v: DoubleArray): List<Step> { val s = speed(v); return path(s, atan2(leg * v[0], -v[1]), asin(v[2] / s), max(.05, f.p[2]), field.boundary) }
         val v = doubleArrayOf(f.p[3], f.p[4], f.p[5])
         val p = go(v); val o = outcome(p, field); val l = landing(p)
         // square root of the 3x3 error table, so random numbers can be shaped by it
@@ -138,7 +139,7 @@ object Ground {
             if (outcome(q, field).runs == o.runs) same++
             val e = landing(q); miss[r] = hypot(e.x - l.x, e.y - l.y)
         }
-        val s = speed(v); val az = Math.toDegrees(atan2(-v[0], -v[1]))
+        val s = speed(v); val az = Math.toDegrees(atan2(leg * v[0], -v[1]))
         return Prediction(o, s * 3.6, az, Math.toDegrees(asin(v[2] / s)), region(az), l.x, l.y, median(miss), same.toDouble() / reruns, p)
     }
 }

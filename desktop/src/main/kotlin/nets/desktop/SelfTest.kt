@@ -39,6 +39,17 @@ fun main(args: Array<String>) {
     val f = Physics.solve(seen, null, cam)
     say("made-up shot comes back out", (3..5).all { abs(f.p[it] - truth[it]) < 1.5 }, "speed " + f.p.drop(3).joinToString { "%.1f".format(it) } + " from -9.0, -7.0, 5.0")
 
+    fun flip(g: Flight) = Flight(DoubleArray(6) { if (it % 3 == 0) -g.p[it] else g.p[it] }, Array(6) { i -> DoubleArray(6) { j -> if ((i % 3 == 0) != (j % 3 == 0)) -g.cov[i][j] else g.cov[i][j] } })
+    val lefty = Ground.play(f, Field.standard); val righty = Ground.play(flip(f), Field.standard, false)
+    say("right-hander's mirrored shot gives the same answer", abs(lefty.angle - righty.angle) < 1e-9 && lefty.outcome.runs == righty.outcome.runs && lefty.region == righty.region, "${lefty.region} and ${righty.region}")
+
+    // a 1.75 m person stood at a known distance must be measured there, and only a sensible view may pass
+    fun stood(d: Double, x: Double = 540.0, feet: Double = 1090.0) = (1333 * 1.75 / d).let { Body(feet - .91 * it, feet - .04 * it, x) }
+    val gone = Ready.distance(stood(7.0), 1.75, 1333.0)
+    say("distance from height", abs(gone - 7) < .01 && abs(Ready.feet(stood(7.0)) - 1090) < .5, "%.2f m, stood at 7".format(gone))
+    fun ok(b: Body?) = Ready.problem(b, 1.75, 1333.0) == null
+    say("only a good view is ready", ok(stood(7.0)) && !ok(null) && !ok(stood(4.0)) && !ok(stood(12.0)) && !ok(stood(7.0, 150.0)) && !ok(stood(7.0, 900.0)) && !ok(stood(7.0, 540.0, 1600.0)))
+
     val up = Camera.fromFeet(1125.0)
     say("feet row gives the horizon", abs(up.horizon - 887) < 12, "%.0f, typed in as 887".format(up.horizon))
     val ear = Ear(); val quiet = java.util.Random(1); var heard = 0

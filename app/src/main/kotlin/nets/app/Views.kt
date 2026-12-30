@@ -20,7 +20,7 @@ import kotlin.math.min
 object Ink {
     val ground = Color.rgb(16, 32, 15); val turf = Color.rgb(35, 92, 45); val turf2 = Color.rgb(40, 102, 51); val text = Color.rgb(238, 245, 228)
     val soft = Color.rgb(169, 187, 160); val ball = Color.rgb(228, 255, 61); val gold = Color.rgb(255, 196, 61); val out = Color.rgb(255, 138, 117)
-    val pitch = Color.rgb(217, 194, 142); val panel = Color.rgb(26, 48, 24)
+    val pitch = Color.rgb(217, 194, 142); val panel = Color.rgb(26, 48, 24); val edge = Color.rgb(62, 92, 58)
 }
 
 /** Shows the video as the tracker sees it, with the ball's path on top. In setup it also holds two lines to drag. */
@@ -57,8 +57,9 @@ class PictureView(context: Context) : View(context) {
             val y = py(feet.toDouble()); val x = px(middle.toDouble())
             canvas.drawLine(box.left, y, box.right, y, paint); canvas.drawLine(x, box.top, x, box.bottom, paint)
             canvas.drawCircle(box.right - 28 * d, y, 12 * d, paint); canvas.drawCircle(x, box.bottom - 28 * d, 12 * d, paint)
-            paint.textSize = 14 * d; paint.typeface = Typeface.DEFAULT_BOLD
+            paint.textSize = 14 * d; paint.typeface = Typeface.DEFAULT_BOLD; paint.setShadowLayer(4 * d, 0f, 0f, Color.BLACK)
             canvas.drawText("Batter's feet", box.left + 10 * d, y - 8 * d, paint); canvas.drawText("Middle of the pitch", x + 8 * d, box.top + 22 * d, paint)
+            paint.clearShadowLayer()
         }
     }
 
@@ -77,10 +78,12 @@ class PictureView(context: Context) : View(context) {
     override fun performClick(): Boolean { super.performClick(); return true }
 }
 
-/** The ground seen from the camera: bowler at the bottom, leg side on the left. Fielders can be dragged. */
+/** The ground seen from the camera: bowler at the bottom, leg side on the left for a left-hander and on the right for a right-hander. Fielders can be dragged. */
 class FieldView(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Path()
+    var leftHanded = true; set(v) { field = v; invalidate() }
+    private val leg get() = if (leftHanded) 1 else -1
     var ground = Field.standard; set(v) { field = v; invalidate() }
     var result: Prediction? = null; set(v) { field = v; invalidate() }
     var editable = false; set(v) { field = v; invalidate() }
@@ -88,7 +91,7 @@ class FieldView(context: Context) : View(context) {
     private var held = -1
 
     private val r get() = min(width, height) / 2f - 6 * resources.displayMetrics.density
-    private fun sx(x: Double) = width / 2f - (x / ground.boundary).toFloat() * r
+    private fun sx(x: Double) = width / 2f - leg * (x / ground.boundary).toFloat() * r
     private fun sy(y: Double) = height / 2f + (y / ground.boundary).toFloat() * r
 
     override fun onDraw(canvas: Canvas) {
@@ -129,7 +132,7 @@ class FieldView(context: Context) : View(context) {
                 parent.requestDisallowInterceptTouchEvent(true)
             }
             MotionEvent.ACTION_MOVE -> if (held >= 0) {
-                val x = (width / 2f - e.x) / r * ground.boundary; val y = (e.y - height / 2f) / r * ground.boundary
+                val x = leg * (width / 2f - e.x) / r * ground.boundary; val y = (e.y - height / 2f) / r * ground.boundary
                 val f = ground.fielders[held].copy(angle = Math.toDegrees(atan2(x, y)), distance = hypot(x, y).coerceIn(2.0, ground.boundary - 1))
                 ground = ground.copy(fielders = ground.fielders.mapIndexed { i, g -> if (i == held) f else g })
                 onMoved?.invoke(ground)

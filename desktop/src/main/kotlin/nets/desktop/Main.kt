@@ -13,6 +13,7 @@ import kotlin.math.max
  * Runs the same core as the phone app over a video on a computer.
  *   desktop <video> --feet <row of the batter's feet>      any 60 fps upright 1080x1920 video
  *   desktop <video> --reel <reel_setup.csv> [--check <expected.csv>]
+ * --mirror flips the picture and treats the batter as right-handed; the answers should stay the same.
  * Needs ffmpeg. Prints one line per shot; --check compares with the Python version.
  */
 fun main(args: Array<String>) {
@@ -20,9 +21,11 @@ fun main(args: Array<String>) {
     val video = args[0]
     val joins = opt("--reel")?.let { f -> File(f).readLines().drop(1).associate { l -> l.split(',').let { it[0].toInt() to it[1].toDouble() } } }.orEmpty()
     val cam = opt("--feet")?.let { Camera.fromFeet(it.toDouble()) } ?: Camera(joins[0] ?: 852.0)
-    val pre = Predictor(RuleFinder(), cam, opt("--rest")?.toInt() ?: 180)
+    val mirror = "--mirror" in args
+    fun turned(c: Camera) = if (mirror) c.copy(centre = W - c.centre, netLeft = c.netRight, netRight = c.netLeft, leftHanded = false) else c
+    val pre = Predictor(RuleFinder(), turned(cam), opt("--rest")?.toInt() ?: 180)
     fun pipe(vararg a: String) = ProcessBuilder("ffmpeg", "-v", "error", "-i", video, *a, "-").redirectError(ProcessBuilder.Redirect.INHERIT).start()
-    val vid = DataInputStream(BufferedInputStream(pipe("-an", "-vf", "fps=60", "-pix_fmt", "yuv420p", "-f", "rawvideo").inputStream, 1 shl 22))
+    val vid = DataInputStream(BufferedInputStream(pipe("-an", "-vf", if (mirror) "fps=60,hflip" else "fps=60", "-pix_fmt", "yuv420p", "-f", "rawvideo").inputStream, 1 shl 22))
     val snd = DataInputStream(BufferedInputStream(pipe("-vn", "-ac", "1", "-ar", "48000", "-f", "s16le").inputStream, 1 shl 16))
     val pool = FramePool(); val raw = ByteArray(HOP * 2); val sound = FloatArray(HOP)
     val shots = ArrayList<Pair<Shot, Prediction>>(); val took = ArrayList<Double>()
@@ -34,10 +37,10 @@ fun main(args: Array<String>) {
         var got = 0
         while (got < raw.size) { val r = snd.read(raw, got, raw.size - got); if (r < 0) break; got += r }
         for (i in sound.indices) sound[i] = ((raw[2 * i].toInt() and 255) or (raw[2 * i + 1].toInt() shl 8)) / 32768f
-        joins[n]?.let { pre.reset(n); pre.camera = Camera(it) }
+        joins[n]?.let { pre.reset(n); pre.camera = turned(Camera(it)) }
         val t0 = System.nanoTime()
         val s = pre.push(f, sound)
-        val p = s?.let { Ground.play(it.flight, Field.standard) }
+        val p = s?.let { Ground.play(it.flight, Field.standard, !mirror) }
         took += (System.nanoTime() - t0) / 1e9
         if (s != null && p != null) {
             if ("--points" in args) println("     score %.1f  ".format(s.score) + s.track.joinToString(" ") { "%d:%.0f,%.0f/%.0f".format(it.t.toInt(), it.x, it.y, it.width) })

@@ -1,6 +1,6 @@
 # Net Shot: handoff notes
 
-Android app for Firasat. One fixed phone behind the bowler films a net session. For each shot it tracks the ball, estimates where it would have gone on an open ground, and calls the runs against a set field. Tennis-ball cricket, left-handed batter. It does not need to be perfect. The aim is live results on his Pixel 11 Pro; he also has a spare Pixel 6a for testing.
+Android app for Firasat. One fixed phone behind the bowler films a net session. For each shot it tracks the ball, estimates where it would have gone on an open ground, and calls the runs against a set field. Tennis-ball cricket; the test reel is a left-handed batter. It does not need to be perfect. The aim is live results on his Pixel 11 Pro; he also has a spare Pixel 6a for testing.
 
 README.md covers how to run things and what each module is. This file covers where the work stands (30 December 2026).
 
@@ -11,6 +11,12 @@ README.md covers how to run things and what each module is. This file covers whe
 - Pixel 6a, full reel, two runs on 30 December: 36 shots, 0 extra. Hit to answer 0.39 s typical, 0.89 s longest. Work per frame 8.7 ms typical, busy 56%, most it fell behind 0.42 s. No overheating, but each run was under 2 minutes.
 - Pixel 6a, short clip, two runs: 3 shots, 0.44 to 0.50 s typical, 0.80 s longest.
 - On the standard field the 6a gave the same run calls and directions as the desktop checker on all 36 shots.
+- Version 0.2 of the app opens with a welcome page, asks for the batter's hand and height, and has a camera check (`CameraCheck.kt`) and a gate for videos with no batter in the right place (`VideoCheck` in `People.kt`). Pose detection is Google ML Kit, on the phone. There is no login: it would need a server.
+- Version 0.3 (30 December) adds the home page with the last session, a shot map with tappable shots, a slow-motion replay with the ball path (`Replay.kt`) and saved sessions (`Sessions.kt`, small JSON files in the app's own folder). Sessions link to the original video and don't copy it, so moving or deleting the video loses the replay but not the scores. Runs started with `run_on_phone.bat` are not saved.
+- Version 0.3 on the 6a: full reel through the video picker, 36 shots, no crashes. Also tried: restart, stopping early, deleting, a missing video, large text. The replay's path starts at bat contact as it should; whether it sits exactly on the ball was not confirmed. Timing was not measured again.
+- "Sure", "Likely" and "Shaky" come from how many re-runs give the same call (80% and 60%). That is not checked accuracy.
+- Right-handers: the search zone and leg side are flipped. The reel mirrored (`--mirror` on the desktop checker) gives the same 36 calls, directions within 0.3 degrees. No real right-hander has been tried.
+- The camera check has never been tried on a real batter. Its 6.3 to 8.0 m limits are a guess around the reel's 7 m, and the spot it saves (`cam_*` settings) is not used for scoring yet.
 - GitHub Actions runs (`.github/workflows/build.yml`) sat in "Waiting for a runner" on 30 December and never started. Cause unknown.
 - `D:\nets\shot-predictor` on his Windows laptop holds this project (`NetShot`), the full reel (`reel1080.mp4`) and the original Python (`code`).
 
@@ -24,7 +30,7 @@ README.md covers how to run things and what each module is. This file covers whe
 - The rules were tuned on the same 36 shots they are tested on. Expect worse on new footage.
 - Direction is the weak spot. On fast shots it can move 20 degrees or more from tiny pixel differences, even with the ball tracked correctly. Better calibration or a second angle would probably help more than a better ball finder.
 - The short clip and the full reel give different directions for the same shots (shot 1: -64 and -85 degrees; shot 2: 57 and 75). Compare each file only with itself.
-- Run calls depend on the field saved in the app, and `result.txt` does not record it. Tap Reset field before comparing run calls with the desktop or Python. Moved fielders changed 5 calls on the second 6a run.
+- Run calls depend on the field saved in the app, and `result.txt` lists it. Choose Standard field before comparing run calls with the desktop or Python. Moved fielders changed 5 calls on the second 6a run. Test runs started with `run_on_phone.bat` always use the standard field and a left-hander.
 - Speeds may read up to about 20% high: gravity measured from the ball's own flight came out at 12.1, not 9.8.
 - Nothing has been checked against real landing spots.
 - Camera height, lens, distance to the batter and net width are typed in for this one net (`Camera` in `Flight.kt`).
