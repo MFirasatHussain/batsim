@@ -46,6 +46,11 @@ data class Camera(
     }
 
     companion object {
+        /** Reads a table of joined clips: first frame, horizon and, if the phone also pointed a different way, centre. */
+        fun joins(lines: List<String>, leftHanded: Boolean): Map<Int, Camera> = lines.drop(1).filter { it.isNotBlank() }.associate { l ->
+            val c = l.trim().split(','); c[0].toInt() to Camera(c[1].toDouble(), if (c.size > 2) c[2].toDouble() else 480.0, leftHanded = leftHanded)
+        }
+
         /** Works the horizon out from the row where the batter's feet meet the ground, [distance] metres away. */
         fun fromFeet(row: Double, centre: Double = 480.0, distance: Double = 7.1, height: Double = 1.27, lens: Double = 1333.0): Camera {
             val down = atan((row - H / 2) / lens) - atan(height / distance)

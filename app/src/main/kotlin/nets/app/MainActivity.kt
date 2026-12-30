@@ -484,13 +484,17 @@ class MainActivity : ComponentActivity(), Runner.Listener {
     }
 
     /** The test reel is 36 clips joined together, so its joins and camera positions come from a small table. */
-    private fun reel(): Map<Int, Double> = if (!name.startsWith("reel1080")) emptyMap() else
-        assets.open("reel_setup.csv").bufferedReader().readLines().drop(1).associate { l -> l.split(',').let { it[0].toInt() to it[1].toDouble() } }
+    private fun reel(): Map<Int, Camera> {
+        // a test run can bring its own table, named after the clip
+        val own = File(getExternalFilesDir(null), "$name.csv")
+        return if (auto && own.exists()) Camera.joins(own.readLines(), leftHanded)
+        else if (!name.startsWith("reel1080")) emptyMap() else assets.open("reel_setup.csv").bufferedReader().use { Camera.joins(it.readLines(), leftHanded) }
+    }
 
     private fun open(u: Uri, n: String) {
         uri = u; name = n
         val joins = reel()
-        if (joins.isNotEmpty()) { run(Camera(joins.getValue(0)), joins); return }  // the batter in the reel is left-handed
+        if (joins.isNotEmpty()) { run(joins.getValue(0), joins); return }  // the batter in the reel is left-handed
         val c = page { home(null) }
         c.put(look.text("Looking for the batter...", 24f, bold = true), 24)
         c.put(look.text("Checking this is filmed from behind the bowler, and which way they bat.", 16f, Ink.soft), 4)
@@ -545,7 +549,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         }), 10)
     }
 
-    private fun run(camera: Camera, joins: Map<Int, Double>) {
+    private fun run(camera: Camera, joins: Map<Int, Camera>) {
         answers.clear(); report = null
         val c = page(::quit)
         picture = PictureView(this); ground = FieldView(this).apply { leftHanded = camera.leftHanded; ground = field }

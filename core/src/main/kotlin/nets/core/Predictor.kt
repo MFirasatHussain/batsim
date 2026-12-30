@@ -6,7 +6,8 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /** One finished shot. Frame numbers count from the first frame pushed. */
-class Shot(val hitFrame: Double, val answeredAt: Int, val flight: Flight, val track: List<Seen>, val firstFrame: Int, val score: Double)
+class Shot(val hitFrame: Double, val answeredAt: Int, val flight: Flight, val track: List<Seen>, val firstFrame: Int, val score: Double,
+           /** Frames since the ball was bowled, or null if that was not seen. */ val sinceBowled: Double? = null)
 
 /** Where the time goes, in milliseconds, so finders can be compared on a real phone. */
 class Timing {
@@ -27,6 +28,10 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
 
     val timing = Timing()
     var cracks = 0; private set
+    /** Sounds ignored because the ball had already gone past the batter, or had not been bowled yet. */
+    var ignored = 0; private set
+    internal val bowled = Bowled()
+    fun watch(f: (String) -> Unit) { bowled.log = f }
     private val ear = Ear()
     private val ruler = Ruler()
     private var n = -1
@@ -41,7 +46,7 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
     fun reset(at: Int = n + 1) {
         recent.forEach { it.second.release() }; recent.clear()
         still.forEach { it.second.release() }; still.clear()
-        jobs.forEach(::drop); jobs.clear()
+        jobs.forEach(::drop); jobs.clear(); bowled.reset()
         small = null; since = at; until = -1
     }
 
@@ -58,6 +63,7 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
         val old = small
         if (old != null && meanAbs(s, old) > 9) reset(n)
         small = s
+        bowled.push(n, frame.half)
         recent.addLast(n to frame)
         if (recent.size > 10) recent.removeFirst().second.release()
         if (n % 6 == 0) { still.addLast(n to frame.keep()); if (still.size > 10) still.removeFirst().second.release() }
@@ -65,6 +71,7 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
         for (c in cracks) {
             if (n - since < 45 || n < until) continue
             this.cracks++
+            if ((bowled.since(c.frame) ?: 0.0) > Bowled.LATE) { ignored++; continue }
             val b = still.filter { it.first < c.frame - 3 }.takeLast(9).map { it.second }.toMutableList()
             if (b.size < 5) continue
             while (b.size < 9) b += b.take(9 - b.size)
@@ -80,6 +87,7 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
         while (it.hasNext() && out == null) {
             val j = it.next()
             look(j, n, frame)
+            if (bowled.after(j.hit)) { ignored++; drop(j); it.remove(); continue }
             val k = n + j.offset
             if ((k >= 24 && k % 2 == 0) || k >= 60) {
                 out = finish(j, k)
@@ -150,6 +158,6 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
         val seen = b.spots.mapIndexed { i, s -> Seen(t[i].toDouble(), s.x, s.y, size(j, s)?.minor ?: Double.NaN) }
         val f = Physics.solve(seen, net, camera)
         timing.solve += ms(t0)
-        return Shot(j.hit, n, f, seen, t[0] - j.offset, b.score)
+        return Shot(j.hit, n, f, seen, t[0] - j.offset, b.score, bowled.since(j.hit))
     }
 }

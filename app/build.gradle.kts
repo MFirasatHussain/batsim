@@ -4,8 +4,10 @@ android {
     compileSdk = 35
     defaultConfig { applicationId = "com.mfirasat.netshot"; minSdk = 30; targetSdk = 35; versionCode = 4; versionName = "0.5"
         // 64-bit phones and the emulator: the batter finder is large, so leave the others out
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        // -Pshare makes a smaller file to send to someone: real phones only, and packed tighter
+        ndk { abiFilters += if (project.hasProperty("share")) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64") }
     }
+    if (project.hasProperty("share")) packaging { jniLibs.useLegacyPackaging = true; dex.useLegacyPackaging = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     lint { checkReleaseBuilds = false }

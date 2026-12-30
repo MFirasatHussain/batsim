@@ -21,7 +21,7 @@ class Report(val frames: Int, val cracks: Int, val answers: List<Answer>, val pe
  * One thread reads the video, a second one does the thinking, so the thinking time is measured on its own.
  */
 class Runner(
-    private val context: Context, private val uri: Uri, private val camera: Camera, private val joins: Map<Int, Double>,
+    private val context: Context, private val uri: Uri, private val camera: Camera, private val joins: Map<Int, Camera>,
     private val finder: BallFinder, private val field: () -> Field, private val listener: Listener,
 ) {
     /** All of these arrive on background threads. */
@@ -89,7 +89,7 @@ class Runner(
                     listener.finished(Report(n, p.cracks, answers, Timing.at(t.frame, .5), Timing.at(t.frame, .99), Timing.at(t.find, .5), Timing.at(t.solve, .5), if (n == 0) 0.0 else total / (n / FPS.toDouble()), worst, decodeMs))
                     return
                 }
-                joins[i.n]?.let { p.reset(i.n); p.camera = Camera(it, leftHanded = camera.leftHanded) }
+                joins[i.n]?.let { p.reset(i.n); p.camera = it }
                 val a = System.nanoTime()
                 i.frame?.keep()                                                // so it can still be shown afterwards
                 val s = p.push(i.frame, i.sound)
