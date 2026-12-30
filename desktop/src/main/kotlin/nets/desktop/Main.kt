@@ -1,0 +1,72 @@
+package nets.desktop
+
+import nets.core.*
+import java.io.BufferedInputStream
+import java.io.DataInputStream
+import java.io.EOFException
+import java.io.File
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * Runs the same core as the phone app over a video on a computer.
+ *   desktop <video> --feet <row of the batter's feet>      any 60 fps upright 1080x1920 video
+ *   desktop <video> --reel <reel_setup.csv> [--check <expected.csv>]
+ * Needs ffmpeg. Prints one line per shot; --check compares with the Python version.
+ */
+fun main(args: Array<String>) {
+    fun opt(n: String) = args.indexOf(n).let { if (it >= 0) args[it + 1] else null }
+    val video = args[0]
+    val joins = opt("--reel")?.let { f -> File(f).readLines().drop(1).associate { l -> l.split(',').let { it[0].toInt() to it[1].toDouble() } } }.orEmpty()
+    val cam = opt("--feet")?.let { Camera.fromFeet(it.toDouble()) } ?: Camera(joins[0] ?: 852.0)
+    val pre = Predictor(RuleFinder(), cam, opt("--rest")?.toInt() ?: 180)
+    fun pipe(vararg a: String) = ProcessBuilder("ffmpeg", "-v", "error", "-i", video, *a, "-").redirectError(ProcessBuilder.Redirect.INHERIT).start()
+    val vid = DataInputStream(BufferedInputStream(pipe("-an", "-vf", "fps=60", "-pix_fmt", "yuv420p", "-f", "rawvideo").inputStream, 1 shl 22))
+    val snd = DataInputStream(BufferedInputStream(pipe("-vn", "-ac", "1", "-ar", "48000", "-f", "s16le").inputStream, 1 shl 16))
+    val pool = FramePool(); val raw = ByteArray(HOP * 2); val sound = FloatArray(HOP)
+    val shots = ArrayList<Pair<Shot, Prediction>>(); val took = ArrayList<Double>()
+    var n = 0
+    while (true) {
+        val f = pool.take()
+        try { vid.readFully(f.y); vid.readFully(f.u); vid.readFully(f.v) } catch (e: EOFException) { break }
+        raw.fill(0)
+        var got = 0
+        while (got < raw.size) { val r = snd.read(raw, got, raw.size - got); if (r < 0) break; got += r }
+        for (i in sound.indices) sound[i] = ((raw[2 * i].toInt() and 255) or (raw[2 * i + 1].toInt() shl 8)) / 32768f
+        joins[n]?.let { pre.reset(n); pre.camera = Camera(it) }
+        val t0 = System.nanoTime()
+        val s = pre.push(f, sound)
+        val p = s?.let { Ground.play(it.flight, Field.standard) }
+        took += (System.nanoTime() - t0) / 1e9
+        if (s != null && p != null) {
+            if ("--points" in args) println("     score %.1f  ".format(s.score) + s.track.joinToString(" ") { "%d:%.0f,%.0f/%.0f".format(it.t.toInt(), it.x, it.y, it.width) })
+            shots += s to p
+            println(String.format(Locale.US, "%3d  %6.2fs  %-3s %5.0f km/h  %6.1f deg  lift %5.1f  %-17s lands %4.1f m  (%d points, answered %.2f s after)",
+                shots.size, s.hitFrame / 60, p.outcome.runs?.toString() ?: "OUT", p.speedKmh, p.angle, p.lift, p.region, p.carry, s.track.size, (s.answeredAt - s.hitFrame) / 60))
+        }
+        n++
+    }
+    var free = 0.0; var worst = 0.0; val wait = ArrayList<Double>(); var k = 0
+    took.forEachIndexed { i, d ->
+        free = max(free, (i + 1) / 60.0) + d; worst = max(worst, free - (i + 1) / 60.0)
+        while (k < shots.size && shots[k].first.answeredAt == i) wait += free - shots[k++].first.hitFrame / 60
+    }
+    wait.sort()
+    println("$n frames, ${pre.cracks} cracks heard, ${shots.size} shots")
+    println(String.format(Locale.US, "per frame: middle %.1f ms, slowest 1%% %.1f ms | per search %.1f ms | per flight fit %.1f ms | busy %.0f%%",
+        Timing.at(pre.timing.frame, .5), Timing.at(pre.timing.frame, .99), Timing.at(pre.timing.find, .5), Timing.at(pre.timing.solve, .5), took.sum() / (n / 60.0) * 100))
+    if (wait.isNotEmpty()) println(String.format(Locale.US, "hit to answer: middle %.2f s, longest %.2f s, most it fell behind %.2f s", wait[wait.size / 2], wait.last(), worst))
+    opt("--check")?.let { f ->
+        var ok = 0; val rows = File(f).readLines().drop(1).map { it.split(',') }
+        for (r in rows) {
+            val m = shots.firstOrNull { abs(it.first.hitFrame - r[1].toDouble()) < 3 }
+            if (m == null) { println("shot ${r[0]}: MISSED"); continue }
+            val p = m.second; val turn = abs((p.angle - r[2].toDouble() + 540) % 360 - 180); val res = p.outcome.runs?.toString() ?: "W"
+            val same = turn < 5 && abs(p.speedKmh - r[3].toDouble()) < 4
+            if (same) ok++ else println(String.format(Locale.US, "shot %s: angle %.0f vs %s, speed %.0f vs %s, result %s vs %s, points %d vs %s", r[0], p.angle, r[2], p.speedKmh, r[3], res, r[5], m.first.track.size, r[6]))
+        }
+        println("$ok of ${rows.size} match the Python version; ${shots.size - rows.size} extra")
+        if (ok < rows.size * .9 || shots.size != rows.size) System.exit(1)
+    }
+}

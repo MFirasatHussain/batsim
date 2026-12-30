@@ -1,0 +1,155 @@
+package nets.core
+
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/** One finished shot. Frame numbers count from the first frame pushed. */
+class Shot(val hitFrame: Double, val answeredAt: Int, val flight: Flight, val track: List<Seen>, val firstFrame: Int, val score: Double)
+
+/** Where the time goes, in milliseconds, so finders can be compared on a real phone. */
+class Timing {
+    val frame = ArrayList<Float>(); val find = ArrayList<Float>(); val solve = ArrayList<Float>()
+    companion object { fun at(a: List<Float>, share: Double) = if (a.isEmpty()) 0f else a.sorted()[((a.size - 1) * share).toInt()] }
+}
+
+/**
+ * The live predictor. Give it one frame and its slice of sound at a time; it never sees anything later.
+ * Not thread-safe: always call it from the same thread.
+ */
+class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camera, private val rest: Int = 180) {
+    private class Job(val hit: Double, val offset: Int, val ready: Any, val background: List<Frame>) {
+        val spots = arrayOfNulls<List<Spot>>(80)
+        val patches = HashMap<Spot, Ruler.Patch>()
+        val sizes = HashMap<Spot, Size?>()
+    }
+
+    val timing = Timing()
+    var cracks = 0; private set
+    private val ear = Ear()
+    private val ruler = Ruler()
+    private var n = -1
+    private val recent = ArrayDeque<Pair<Int, Frame>>()       // last 10 frames
+    private val still = ArrayDeque<Pair<Int, Frame>>()        // every 6th frame, last 10 of them
+    private val jobs = ArrayList<Job>()
+    private var small: IntArray? = null
+    private var since = 0
+    private var until = -1
+
+    /** Forget everything seen so far. Also happens by itself if the phone gets knocked. */
+    fun reset(at: Int = n + 1) {
+        recent.forEach { it.second.release() }; recent.clear()
+        still.forEach { it.second.release() }; still.clear()
+        jobs.forEach(::drop); jobs.clear()
+        small = null; since = at; until = -1
+    }
+
+    private fun drop(j: Job) = j.background.forEach { it.release() }
+
+    /** Pass null for [frame] if the camera skipped one. The frame is released when it is no longer needed. */
+    fun push(frame: Frame?, sound: FloatArray): Shot? {
+        n++
+        val t0 = System.nanoTime()
+        val cracks = ear.push(sound)
+        if (frame == null) return null
+        frame.makeHalf()
+        val s = thumb(frame.half)
+        val old = small
+        if (old != null && meanAbs(s, old) > 9) reset(n)
+        small = s
+        recent.addLast(n to frame)
+        if (recent.size > 10) recent.removeFirst().second.release()
+        if (n % 6 == 0) { still.addLast(n to frame.keep()); if (still.size > 10) still.removeFirst().second.release() }
+
+        for (c in cracks) {
+            if (n - since < 45 || n < until) continue
+            this.cracks++
+            val b = still.filter { it.first < c.frame - 3 }.takeLast(9).map { it.second }.toMutableList()
+            if (b.size < 5) continue
+            while (b.size < 9) b += b.take(9 - b.size)
+            b.forEach { it.keep() }
+            val bg = ByteArray(HW * HH * 3)
+            median9(Array(9) { b[it].half }, bg)
+            val j = Job(c.frame, floor(17.6 - c.frame + .5).toInt(), finder.prepare(bg), b)
+            jobs += j
+            for ((m, f) in recent) if (m != n) look(j, m, f)
+        }
+        var out: Shot? = null
+        val it = jobs.iterator()
+        while (it.hasNext() && out == null) {
+            val j = it.next()
+            look(j, n, frame)
+            val k = n + j.offset
+            if ((k >= 24 && k % 2 == 0) || k >= 60) {
+                out = finish(j, k)
+                if (out != null || k >= 60) { drop(j); it.remove() }
+            }
+        }
+        if (out != null) { jobs.forEach(::drop); jobs.clear(); until = n + rest }     // nobody bowls again within 3 seconds
+        timing.frame += ms(t0)
+        return out
+    }
+
+    private fun ms(t0: Long) = (System.nanoTime() - t0) / 1e6f
+
+    /** A tiny copy of the picture, only used to notice the phone being knocked. */
+    private fun thumb(p: ByteArray): IntArray {
+        val w = 34; val h = 47
+        val out = IntArray(w * h * 3)
+        for (y in 0 until h) for (x in 0 until w) {
+            val x0 = x * HW / w; val x1 = (x + 1) * HW / w; val y0 = y * HH / h; val y1 = (y + 1) * HH / h
+            var r = 0; var g = 0; var b = 0; var c = 0
+            var yy = y0
+            while (yy < y1) {
+                var i = 3 * (yy * HW + x0)
+                for (xx in x0 until x1) { r += p[i].toInt() and 255; g += p[i + 1].toInt() and 255; b += p[i + 2].toInt() and 255; i += 3 }
+                c += x1 - x0; yy++
+            }
+            val o = 3 * (y * w + x)
+            out[o] = r / c; out[o + 1] = g / c; out[o + 2] = b / c
+        }
+        return out
+    }
+
+    private fun look(j: Job, frameNo: Int, f: Frame) {
+        val k = frameNo + j.offset
+        if (k < 13 || k >= j.spots.size || j.spots[k] != null) return
+        val t0 = System.nanoTime()
+        val s = finder.find(f, j.ready)
+        j.spots[k] = s
+        for (q in s) j.patches[q] = ruler.cut(f, q.x, q.y)
+        timing.find += ms(t0)
+    }
+
+    private fun size(j: Job, s: Spot): Size? {
+        if (!j.sizes.containsKey(s)) j.sizes[s] = ruler.measure(j.patches.getValue(s), j.background, s.x, s.y)
+        return j.sizes[s]
+    }
+
+    private fun finish(j: Job, k: Int): Shot? {
+        val b = Linker.link(j.spots, k, camera) ?: return null
+        if (!b.finished && k < 60) return null
+        if (b.score < 5 && k < 36) return null                       // not sure yet: look a little longer
+        val e = b.spots.size - 1; val t = b.frames
+        val vx = (b.spots[e].x - b.spots[e - 2].x) / (t[e] - t[e - 2]); val vy = (b.spots[e].y - b.spots[e - 2].y) / (t[e] - t[e - 2])
+        var lx = b.spots[e].x; var ly = b.spots[e].y; var lt = t[e]
+        val widths = ArrayList<Double>()
+        for (m in t[e] + 1 until min(t[e] + 22, k + 1)) {
+            val l = j.spots[m] ?: continue
+            val go = if (widths.isEmpty()) .5 * (m - lt) else 0.0
+            val s = l.minByOrNull { hypot(it.x - lx - vx * go, it.y - ly - vy * go) - .03 * min(it.area, 600.0) } ?: continue
+            if (hypot(s.x - lx - vx * go, s.y - ly - vy * go) > 70) continue
+            val z = size(j, s)
+            lx = s.x; ly = s.y; lt = m
+            if (z != null && z.major / z.minor < 1.6 && z.fill > .88 && z.minor > 7) widths += sqrt(z.minor * z.major)
+        }
+        if (widths.size < 8 && k < min(60, t[e] + 16)) return null   // give the net a moment to stop the ball
+        val t0 = System.nanoTime()
+        val net = if (widths.size >= 3) NetHit(median(widths.toDoubleArray()), widths.size) else null
+        val seen = b.spots.mapIndexed { i, s -> Seen(t[i].toDouble(), s.x, s.y, size(j, s)?.minor ?: Double.NaN) }
+        val f = Physics.solve(seen, net, camera)
+        timing.solve += ms(t0)
+        return Shot(j.hit, n, f, seen, t[0] - j.offset, b.score)
+    }
+}

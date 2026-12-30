@@ -1,0 +1,8 @@
+.gradle/
+build/
+.idea/
+local.properties
+*.iml
+result.txt
+screen_*.png
+.kotlin/
