@@ -14,16 +14,33 @@ import kotlin.math.sqrt
 
 /** Angle in degrees: 0 is straight past the bowler, plus is leg side, minus is off side, 180 is behind the batter. */
 data class Fielder(val name: String, val angle: Double, val distance: Double) {
+    /** The keeper and bowler are part of every field, so they stay where they are. */
+    val fixed get() = name == "Keeper" || name == "Bowler"
     val x get() = distance * sin(Math.toRadians(angle))
     val y get() = distance * cos(Math.toRadians(angle))
 }
 
-data class Field(val boundary: Double, val fielders: List<Fielder>) {
+/** [boundary] is measured from the middle of the pitch, which is [middle] metres up the pitch from the batter. */
+data class Field(val boundary: Double, val fielders: List<Fielder>, val middle: Double = Positions.PITCH / 2) {
+    /** How far a spot is from the middle of the ground. */
+    fun out(x: Double, y: Double) = hypot(x, y - middle)
+
+    /** Brings a fielder back inside the rope if they're beyond it. */
+    fun inside(f: Fielder): Fielder {
+        val far = out(f.x, f.y); val most = boundary - 1
+        if (far <= most) return f
+        val x = f.x * most / far; val y = middle + (f.y - middle) * most / far
+        return f.copy(angle = Math.toDegrees(atan2(x, y)), distance = hypot(x, y))
+    }
+
+    /** The same field with every position called what it is. */
+    fun named() = copy(fielders = Positions.name(fielders))
+
     companion object {
         val standard = Field(55.0, listOf(
             Fielder("Keeper", -178.0, 7.0), Fielder("Bowler", 4.0, 17.0), Fielder("Point", -85.0, 24.0), Fielder("Cover", -50.0, 26.0),
             Fielder("Mid-off", -16.0, 30.0), Fielder("Mid-on", 18.0, 30.0), Fielder("Midwicket", 52.0, 26.0), Fielder("Square leg", 88.0, 25.0),
-            Fielder("Third man", -140.0, 48.0), Fielder("Fine leg", 138.0, 48.0), Fielder("Deep midwicket", 62.0, 51.0)))
+            Fielder("Third man", -140.0, 43.0), Fielder("Fine leg", 138.0, 43.0), Fielder("Deep midwicket", 62.0, 51.0)))
     }
 }
 
@@ -48,7 +65,7 @@ object Ground {
     private const val PICKUP = .9; private const val THROW = 22.0; private const val FIRST = 3.8; private const val NEXT = 3.3
     private const val DT = .05
 
-    fun path(speed: Double, az: Double, el: Double, z0: Double, boundary: Double): List<Step> {
+    fun path(speed: Double, az: Double, el: Double, z0: Double, boundary: Double, middle: Double = Positions.PITCH / 2): List<Step> {
         var vx = speed * cos(el) * sin(az); var vy = speed * cos(el) * cos(az); var vz = speed * sin(el)
         var x = 0.0; var y = 0.0; var z = max(z0, BALL / 2); var b = 0; var t = 0.0; var rolling = false
         val out = ArrayList<Step>(80)
@@ -73,7 +90,7 @@ object Ground {
             }
             t += DT
             out += Step(t, x, y, z, b)
-            if (hypot(x, y) >= boundary) break
+            if (hypot(x, y - middle) >= boundary) break
         }
         return out
     }
@@ -95,7 +112,7 @@ object Ground {
                     return Outcome(runs(s.t + PICKUP + min(hypot(s.x, s.y), hypot(s.x, s.y - 20)) / THROW), f, s.x, s.y)
                 }
             }
-            if (hypot(s.x, s.y) >= field.boundary) return Outcome(if (s.bounces == 0) 6 else 4, null, s.x, s.y)
+            if (field.out(s.x, s.y) >= field.boundary) return Outcome(if (s.bounces == 0) 6 else 4, null, s.x, s.y)
         }
         val s = p.last()
         var who = -1; var near = 1e9
@@ -122,7 +139,7 @@ object Ground {
     fun play(f: Flight, field: Field, leftHanded: Boolean = true, reruns: Int = 60, seed: Long = 1): Prediction {
         val leg = if (leftHanded) -1.0 else 1.0
         fun speed(v: DoubleArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-        fun go(v: DoubleArray): List<Step> { val s = speed(v); return path(s, atan2(leg * v[0], -v[1]), asin(v[2] / s), max(.05, f.p[2]), field.boundary) }
+        fun go(v: DoubleArray): List<Step> { val s = speed(v); return path(s, atan2(leg * v[0], -v[1]), asin(v[2] / s), max(.05, f.p[2]), field.boundary, field.middle) }
         val v = doubleArrayOf(f.p[3], f.p[4], f.p[5])
         val p = go(v); val o = outcome(p, field); val l = landing(p)
         // square root of the 3x3 error table, so random numbers can be shaped by it

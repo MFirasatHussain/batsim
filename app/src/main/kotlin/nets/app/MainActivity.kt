@@ -51,10 +51,15 @@ class MainActivity : ComponentActivity(), Runner.Listener {
     private var report: Report? = null
     private var auto = false
     private var testLeft = true
+    /** For tests: starts on the standard field and leaves the saved one alone. */
+    private var trial = false
+    private var trialRules = Rules.T20
     private val look by lazy { Look(this) }
     private var batter: Batter? = null
     private var check: CameraCheck? = null
     private var replay: ReplayView? = null
+    private var voice: Voice? = null
+    private var listenNow: (() -> Unit)? = null
     private val sessions by lazy { Sessions(this) }
     private var askingCamera = false
     private var wasPlaying = false
@@ -77,19 +82,21 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         setContentView(root)
         onBackPressedDispatcher.addCallback(this) { val b = back; if (b != null) b() else { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true } }
         home(null)
+        if (intent.hasExtra("trial")) { trial = true; field = Field.standard; fielders() }
         // used by the phone and emulator tests: runs a clip from the app's own folder without any tapping, always on the standard field
         intent.getStringExtra("clip")?.let { c -> auto = true; testLeft = intent.getStringExtra("hand") != "right"; field = Field.standard; open(Uri.fromFile(File(getExternalFilesDir(null), c)), c) }
     }
 
-    override fun onDestroy() { runner?.cancel(); check?.stop(); replay?.stop(); super.onDestroy() }
+    override fun onDestroy() { runner?.cancel(); check?.stop(); replay?.stop(); voice?.stop(); super.onDestroy() }
 
-    override fun onPause() { super.onPause(); wasPlaying = replay?.playing == true; replay?.play(false) }
+    override fun onPause() { super.onPause(); wasPlaying = replay?.playing == true; replay?.play(false); voice?.cut() }
 
     // ---------- screens ----------
     /** Clears the screen for the next one. [back] is where the phone's back button goes; null leaves the app. */
     private fun page(back: (() -> Unit)?): LinearLayout {
         check?.stop(); check = null; askingCamera = false
         replay?.stop(); replay = null
+        voice?.stop(); voice = null; listenNow = null
         this.back = back
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken, 0)
         root.removeAllViews()
@@ -190,7 +197,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
             put(look.text("No sessions yet", 19f, bold = true)); put(look.text("Score a video you've filmed from behind the bowler and it'll show up here.", 15f, Ink.soft), 2)
         }, 14)
         s.put(look.button("Score a video", true, ::pick), 14)
-        s.put(look.row(look.icon(R.drawable.ic_camera, "Check camera", boxed = true, go = ::camera), look.icon(R.drawable.ic_field, "Set the field", boxed = true, go = ::fielders)), 12)
+        s.put(look.row(look.icon(R.drawable.ic_camera, "Check camera", boxed = true, go = ::camera), look.icon(R.drawable.ic_field, "Set the field", boxed = true, go = { fielders() })), 12)
         if (all.size > 1) {
             s.put(look.text("Earlier", 18f, bold = true), 22)
             all.drop(1).take(3).forEach { e -> s.put(entry(e) { home(null) }, 10) }
@@ -309,13 +316,84 @@ class MainActivity : ComponentActivity(), Runner.Listener {
     /** Stopping early still keeps the shots found so far. */
     private fun quit() { stop(); if (answers.isEmpty()) home(null) else conclude() }
 
-    private fun fielders() {
+    private var rules: Rules
+        get() = if (trial) trialRules else Rules.entries.firstOrNull { it.name == prefs.getString("rules", null) } ?: Rules.T20
+        set(v) = if (trial) trialRules = v else prefs.edit().putString("rules", v.name).apply()
+
+    /** [note] is shown first, in place of whether the field is legal. */
+    private fun fielders(note: String? = null) {
         val c = page { home(null) }
         c.put(look.text("Set the field", 30f, bold = true), 8)
-        c.put(look.text("Drag a fielder to move them. You're looking from behind the bowler, so leg side is on the ${if (leftHanded) "left" else "right"}.", 16f, Ink.soft), 4)
-        val f = FieldView(this).apply { leftHanded = this@MainActivity.leftHanded; ground = field; editable = true; onMoved = { field = it; saveField() } }
-        c.put(f, 12, 0, 1f)
-        c.put(look.row(look.button("Standard field") { field = Field.standard; saveField(); f.ground = field }, look.button("Done", true) { home(null) }), 8)
+        c.put(look.text("Drag a fielder to move them. Leg side is on the ${if (leftHanded) "left" else "right"}.", 16f, Ink.soft), 2)
+        val says = look.text("", 16f).apply { minLines = 2; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        val f = FieldView(this).apply { leftHanded = this@MainActivity.leftHanded; ground = field; rules = this@MainActivity.rules; editable = true }
+        fun say(s: String, color: Int = Ink.text) { says.text = s; says.setTextColor(color) }
+        fun state() = rules.broken(field).let { b -> if (b.isEmpty()) say("Legal under ${rules.title} rules", Ink.soft) else say(b.joinToString("\n") { it.words }, Ink.out) }
+        fun use(g: Field) { field = g; f.ground = g; saveField() }
+        f.onDropped = { g, why -> if (why != null) say("Sent back. $why", Ink.out) else { use(g); state() } }
+        c.put(f, 8, 0, 1f)
+        c.put(says, 8)
+
+        val law = look.button("Rules: ${rules.title}")
+        law.setOnClickListener {
+            AlertDialog.Builder(this).setTitle("Which rules?").setSingleChoiceItems(Rules.entries.map { r ->
+                r.title + when (r) { Rules.T20 -> ": 5 outside the circle"; Rules.POWERPLAY -> ": 2 outside the circle"; Rules.TEST -> ": anywhere, but 2 behind square on the leg side" }
+            }.toTypedArray(), rules.ordinal) { d, i -> rules = Rules.entries[i]; f.rules = rules; law.text = "Rules: ${rules.title}"; state(); d.dismiss() }.show()
+        }
+        val mic = look.button("Speak")
+        val v = Voice(this, { guesses ->
+            mic.text = "Speak"; Log.i("NetShot", "heard $guesses")
+            val a = Spoken.best(field, rules, guesses)
+            if (a?.field != null) { use(a.field!!); say(a.words, Ink.ball) }
+            else say("\u201C${guesses[0]}\u201D\n" + (a?.words ?: "Try \u201Cmove cover to extra cover\u201D."), Ink.out)
+        }, { say("\u201C$it\u201D", Ink.soft) }, { words, pack ->
+            mic.text = "Speak"; say(words, Ink.out)
+            if (pack) AlertDialog.Builder(this).setTitle("Get offline speech?").setMessage("Android needs to download its English speech pack once. After that, voice works without the internet.")
+                .setNegativeButton("Not now", null).setPositiveButton("Download") { _, _ -> voice?.fetch(); say("Downloading. Try Speak again in a few minutes.", Ink.soft) }.show()
+        })
+        voice = v
+        fun listen(sound: File? = null) { mic.text = "Stop"; say("Listening. Try \u201Cthird man to short third\u201D or \u201Ca fielder at gully\u201D.", Ink.ball); v.start(sound) }
+        mic.setOnClickListener {
+            if (v.listening) { v.stop(); mic.text = "Speak"; state() }
+            else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) listen()
+            else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 3)
+        }
+        listenNow = { listen() }
+        c.put(look.row(look.button("Ready-made") { plans() }, law), 8)
+        c.put(look.row(mic, look.button("Done", true) { home(null) }), 8)
+        if (note != null) say(note, Ink.ball) else state()
+        // used by tests: a recording in the app's own folder stands in for the microphone
+        intent.getStringExtra("speech")?.let { n -> intent.removeExtra("speech"); listen(File(getExternalFilesDir(null), n)) }
+    }
+
+    /** The menu of ready-made fields, for whoever is bowling and the batter's hand. */
+    private fun plans() {
+        val c = page { fielders() }
+        c.put(look.text("Ready-made fields", 30f, bold = true), 8)
+        c.put(look.text("For a ${if (leftHanded) "left" else "right"}-handed batter. Change that under Batter.", 16f, Ink.soft), 2)
+        val list = look.column()
+        val picks = ArrayList<Pair<Bowling, Button>>()
+        fun use(g: Field, r: Rules, title: String) { field = g; rules = r; saveField(); fielders("$title set, with ${r.title} rules") }
+        fun entry(title: String, about: String, g: Field, r: Rules) = look.card("", "") { use(g, r, title) }.apply {
+            removeAllViews(); contentDescription = "$title. $about"
+            addView(LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(look.column().apply { put(look.text(title, 19f, bold = true)); put(look.text(about, 15f, Ink.soft), 2); put(look.text("${r.title} rules", 14f, Ink.soft), 2) }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(FieldView(this@MainActivity).apply { leftHanded = this@MainActivity.leftHanded; ground = g }, LinearLayout.LayoutParams(dp(104), dp(104)))
+            })
+        }
+        fun show(b: Bowling) {
+            if (!trial) prefs.edit().putString("bowling", b.name).apply()
+            picks.forEach { (k, v) -> look.paint(v, k == b); v.isSelected = k == b }
+            list.removeAllViews()
+            Plan.all(b, leftHanded).forEach { p -> list.put(entry(p.title, p.about, p.field, p.rules), 10) }
+            list.put(entry("Standard field", "The all-round field the app starts with", Field.standard, Rules.T20), 10)
+        }
+        Bowling.entries.forEach { b -> picks += b to look.button(b.title).apply { textSize = 15f; setOnClickListener { show(b) } } }
+        c.put(look.row(picks[0].second, picks[1].second), 12)
+        c.put(look.row(picks[2].second, picks[3].second, picks[4].second), 8)
+        c.put(ScrollView(this).apply { addView(list) }, 4, 0, 1f)
+        show(Bowling.entries.firstOrNull { it.name == prefs.getString("bowling", null) } ?: Bowling.FAST_RIGHT)
     }
 
     // ---------- the camera check ----------
@@ -341,6 +419,10 @@ class MainActivity : ComponentActivity(), Runner.Listener {
     @Deprecated("Deprecated in Java")
     override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
         @Suppress("DEPRECATION") super.onRequestPermissionsResult(code, names, results)
+        if (code == 3 && results.isNotEmpty()) {
+            if (results[0] == PackageManager.PERMISSION_GRANTED) listenNow?.invoke()
+            else Toast.makeText(this, "Voice needs the microphone. You can allow it in the phone's Settings, under Apps.", Toast.LENGTH_LONG).show()
+        }
         if (code != 2 || results.isEmpty()) return                             // empty means it was interrupted, not refused
         // refused, and Android won't let us explain and ask again: that only happens once it has stopped asking
         if (askingCamera) { if (allowed()) checking() else askCamera(!shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) }
@@ -502,7 +584,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
 
     private fun log(r: Report) = buildString {
         val waits = r.answers.map { it.delay.toFloat() }
-        appendLine("Net Shot 0.3 on ${android.os.Build.MODEL}, ${Finders.all[finder]().name}, $name")
+        appendLine("Net Shot 0.4 on ${android.os.Build.MODEL}, ${Finders.all[finder]().name}, $name")
         appendLine(String.format(Locale.US, "hit to answer: middle %.2f s, longest %.2f s", Timing.at(waits, .5), waits.maxOrNull() ?: 0f))
         appendLine(String.format(Locale.US, "per frame: middle %.1f ms, slowest 1%% %.1f ms; search %.1f ms; flight fit %.1f ms", r.perFrame, r.slow, r.find, r.solve))
         appendLine(String.format(Locale.US, "busy %.0f%%, most it fell behind %.2f s, reading the video %.1f ms a frame", r.busy * 100, r.behind, r.decode))
@@ -516,9 +598,11 @@ class MainActivity : ComponentActivity(), Runner.Listener {
     }
 
     // ---------- remembering the field ----------
-    private fun saveField() = prefs.edit().putString("field", field.fielders.joinToString(";") { "${it.name},${it.angle},${it.distance}" }).apply()
+    private fun saveField() = if (trial) Unit else prefs.edit().putString("field", field.fielders.joinToString(";") { "${it.name},${it.angle},${it.distance}" }).apply()
     private fun loadField() {
         val s = prefs.getString("field", null) ?: return
-        try { field = Field(55.0, s.split(';').map { l -> l.split(',').let { Fielder(it[0], it[1].toDouble(), it[2].toDouble()) } }) } catch (_: Exception) { field = Field.standard }
+        try { field = Field(55.0, s.split(';').map { l -> l.split(',').let { Fielder(it[0], it[1].toDouble(), it[2].toDouble()) } }
+            // older versions let these two be moved, so put them back
+            .map { f -> if (f.fixed) Field.standard.fielders.first { it.name == f.name } else f }).let { g -> g.copy(fielders = g.fielders.map(g::inside)).named() } } catch (_: Exception) { field = Field.standard }
     }
 }

@@ -31,7 +31,7 @@ class ShotMap(context: Context, private val shots: List<SavedShot>, private val 
 
     private val r get() = min(width, height) / 2f * .97f
     private fun sx(x: Double) = width / 2f - leg * (x / boundary).toFloat() * r
-    private fun sy(y: Double) = height / 2f + (y / boundary).toFloat() * r
+    private fun sy(y: Double) = height / 2f + ((y - Positions.PITCH / 2) / boundary).toFloat() * r
 
     override fun onDraw(c: Canvas) {
         val u = r / 100; val cx = width / 2f; val cy = height / 2f
@@ -43,7 +43,7 @@ class ShotMap(context: Context, private val shots: List<SavedShot>, private val 
             val s = shots[i]; val on = i == picked || shots.size == 1
             paint.color = shade(s); if (picked >= 0 && !on) paint.alpha = 90
             paint.style = Paint.Style.STROKE; paint.strokeWidth = (if (on) 3.4f else 1.5f) * u
-            c.drawLine(cx, cy, sx(s.endX), sy(s.endY), paint)
+            c.drawLine(sx(0.0), sy(0.0), sx(s.endX), sy(s.endY), paint)
             paint.style = Paint.Style.FILL; c.drawCircle(sx(s.endX), sy(s.endY), (if (on) 5f else 2.6f) * u, paint)
         }
     }
