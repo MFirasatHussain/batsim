@@ -21,14 +21,18 @@ class SavedShot(
 ) {
     val bounce get() = hypot(landX, landY)
     val call get() = call(runs, fielder)
-    /** How often the same call came back when the shot was replayed with the measuring error mixed in. */
-    val sure get() = when { agree >= .8 -> "Sure"; agree >= .6 -> "Likely"; else -> "Shaky" }
+    /**
+     * How often the same call came back when the shot was replayed with the measuring error mixed in.
+     * With only a few points of the path, starting the video one frame later often gives another direction, so those are always shaky.
+     */
+    val sure get() = when { track.size <= FEW -> "Shaky"; agree >= .8 -> "Sure"; agree >= .6 -> "Likely"; else -> "Shaky" }
 
     fun json() = JSONObject().put("hit", hit).put("runs", runs ?: -1).put("fielder", fielder ?: "").put("speed", speed).put("angle", angle).put("lift", lift)
         .put("region", region).put("landX", landX).put("landY", landY).put("endX", endX).put("endY", endY).put("spread", spread).put("agree", agree)
         .put("track", JSONArray().also { a -> track.forEach { a.put(JSONArray().put(it.at).put(it.x).put(it.y)) } })
 
     companion object {
+        const val FEW = 4
         fun call(runs: Int?, fielder: String?): String {
             val f = fielder?.lowercase(Locale.US)
             return when (runs) {

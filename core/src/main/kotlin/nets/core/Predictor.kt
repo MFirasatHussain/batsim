@@ -7,7 +7,8 @@ import kotlin.math.sqrt
 
 /** One finished shot. Frame numbers count from the first frame pushed. */
 class Shot(val hitFrame: Double, val answeredAt: Int, val flight: Flight, val track: List<Seen>, val firstFrame: Int, val score: Double,
-           /** Frames since the ball was bowled, or null if that was not seen. */ val sinceBowled: Double? = null)
+           /** Frames since the ball was bowled, or null if that was not seen. */ val sinceBowled: Double? = null,
+           /** Where the ball was seen after its free flight, usually held by the net. */ val after: List<Seen> = emptyList())
 
 /** Where the time goes, in milliseconds, so finders can be compared on a real phone. */
 class Timing {
@@ -142,7 +143,7 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
         val e = b.spots.size - 1; val t = b.frames
         val vx = (b.spots[e].x - b.spots[e - 2].x) / (t[e] - t[e - 2]); val vy = (b.spots[e].y - b.spots[e - 2].y) / (t[e] - t[e - 2])
         var lx = b.spots[e].x; var ly = b.spots[e].y; var lt = t[e]
-        val widths = ArrayList<Double>()
+        val widths = ArrayList<Double>(); val after = ArrayList<Seen>()
         for (m in t[e] + 1 until min(t[e] + 22, k + 1)) {
             val l = j.spots[m] ?: continue
             val go = if (widths.isEmpty()) .5 * (m - lt) else 0.0
@@ -150,6 +151,7 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
             if (hypot(s.x - lx - vx * go, s.y - ly - vy * go) > 70) continue
             val z = size(j, s)
             lx = s.x; ly = s.y; lt = m
+            after += Seen(m.toDouble(), s.x, s.y, z?.minor ?: Double.NaN)
             if (z != null && z.major / z.minor < 1.6 && z.fill > .88 && z.minor > 7) widths += sqrt(z.minor * z.major)
         }
         if (widths.size < 8 && k < min(60, t[e] + 16)) return null   // give the net a moment to stop the ball
@@ -158,6 +160,6 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
         val seen = b.spots.mapIndexed { i, s -> Seen(t[i].toDouble(), s.x, s.y, size(j, s)?.minor ?: Double.NaN) }
         val f = Physics.solve(seen, net, camera)
         timing.solve += ms(t0)
-        return Shot(j.hit, n, f, seen, t[0] - j.offset, b.score, bowled.since(j.hit))
+        return Shot(j.hit, n, f, seen, t[0] - j.offset, b.score, bowled.since(j.hit), after)
     }
 }

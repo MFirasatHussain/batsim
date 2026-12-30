@@ -68,7 +68,7 @@ fun main(args: Array<String>) {
             ready?.let { r -> watch.find(f, r).forEach { spots.println("${n + from},%.1f,%.1f,%.0f,%.1f,%.1f,%.1f,%.0f".format(Locale.US, it.x, it.y, it.area, it.minor, it.major, it.strength, it.hue)) } }
         }
         if (s != null && p != null) {
-            if ("--points" in args) println("     score %.1f  since bowled %s  ".format(s.score, s.sinceBowled?.toInt()) + s.track.joinToString(" ") { "%d:%.0f,%.0f/%.0f".format(it.t.toInt(), it.x, it.y, it.width) })
+            if ("--points" in args) println("     score %.1f  since bowled %s  ".format(s.score, s.sinceBowled?.toInt()) + s.track.joinToString(" ") { "%d:%.1f,%.1f/%.2f".format(Locale.US, it.t.toInt(), it.x, it.y, it.width) } + "  after " + s.after.joinToString(" ") { "%d:%.1f,%.1f/%.2f".format(Locale.US, it.t.toInt(), it.x, it.y, it.width) } + "  hit %.2f".format(Locale.US, s.hitFrame))
             shots += s to p
             println(String.format(Locale.US, "%3d  %6.2fs  %-3s %5.0f km/h  %6.1f deg  lift %5.1f  %-17s lands %4.1f m  (%d points, answered %.2f s after)",
                 shots.size, (s.hitFrame + from) / 60, p.outcome.runs?.toString() ?: "OUT", p.speedKmh, p.angle, p.lift, p.region, p.carry, s.track.size, (s.answeredAt - s.hitFrame) / 60))

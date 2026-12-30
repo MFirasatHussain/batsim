@@ -582,7 +582,8 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         picture.track = a.shot.track; ground.result = p
         title.text = SavedShot.call(p.outcome.runs, p.outcome.fielder?.name); title.setTextColor(if (p.outcome.runs == null) Ink.out else Ink.gold)
         detail.text = String.format(Locale.US, "%.0f km/h towards %s\n%s about %.0f m from the bat", p.speedKmh, p.region, if (p.outcome.runs == null) "would have landed" else "first bounce", maxOf(1.0, p.carry))
-        score.text = String.format(Locale.US, "Shot %d, answered in %.2f s\n%.0f%% of re-runs agree", answers.size, a.delay, p.agree * 100)
+        score.text = String.format(Locale.US, "Shot %d, answered in %.2f s\n%s", answers.size, a.delay,
+            if (a.shot.track.size <= SavedShot.FEW) "Shaky: too fast to follow well" else "%.0f%% of re-runs agree".format(Locale.US, p.agree * 100))
     }
 
     override fun failed(message: String) = ui { runner = null; Log.i("BatSim", "FAILED $message"); if (answers.isEmpty()) home(message) else { conclude(); Toast.makeText(this, message, Toast.LENGTH_LONG).show() } }
@@ -596,7 +597,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
 
     private fun log(r: Report) = buildString {
         val waits = r.answers.map { it.delay.toFloat() }
-        appendLine("BatSim 0.5 on ${android.os.Build.MODEL}, ${Finders.all[finder]().name}, $name")
+        appendLine("BatSim 0.6 on ${android.os.Build.MODEL}, ${Finders.all[finder]().name}, $name")
         appendLine(String.format(Locale.US, "hit to answer: middle %.2f s, longest %.2f s", Timing.at(waits, .5), waits.maxOrNull() ?: 0f))
         appendLine(String.format(Locale.US, "per frame: middle %.1f ms, slowest 1%% %.1f ms; search %.1f ms; flight fit %.1f ms", r.perFrame, r.slow, r.find, r.solve))
         appendLine(String.format(Locale.US, "busy %.0f%%, most it fell behind %.2f s, reading the video %.1f ms a frame", r.busy * 100, r.behind, r.decode))
