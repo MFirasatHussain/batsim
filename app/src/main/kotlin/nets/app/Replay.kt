@@ -102,10 +102,10 @@ class ReplayView(context: Context, private val uri: Uri, private val shot: Saved
                 setOnPreparedListener { ready = true; if (duration > 0) length = duration / 1000.0; back() }
                 setOnSeekCompleteListener { seeking = false; if (playing) speed(); path.invalidate() }
                 setOnCompletionListener { back() }
-                setOnErrorListener { _, a, b -> Log.e("NetShot", "replay $a $b"); fail(); true }
+                setOnErrorListener { _, a, b -> Log.e("BatSim", "replay $a $b"); fail(); true }
                 prepareAsync()
             }
-        } catch (e: Exception) { Log.e("NetShot", "replay", e); fail() }                  // moved, deleted, or no longer allowed
+        } catch (e: Exception) { Log.e("BatSim", "replay", e); fail() }                  // moved, deleted, or no longer allowed
     }
     private fun fail() { stop(); post { broke() } }
 
@@ -115,7 +115,7 @@ class ReplayView(context: Context, private val uri: Uri, private val shot: Saved
         val p = player ?: return
         if (!ready || seeking) return
         try { p.playbackParams = PlaybackParams().setAudioFallbackMode(PlaybackParams.AUDIO_FALLBACK_MODE_MUTE).setSpeed(if (slow) .25f else 1f); if (!p.isPlaying) p.start() }
-        catch (e: Exception) { Log.e("NetShot", "speed", e); try { p.start() } catch (_: IllegalStateException) { } }
+        catch (e: Exception) { Log.e("BatSim", "speed", e); try { p.start() } catch (_: IllegalStateException) { } }
         path.invalidate()
     }
     fun play(on: Boolean) { playing = on; if (on) speed() else if (ready) player?.pause(); path.invalidate() }

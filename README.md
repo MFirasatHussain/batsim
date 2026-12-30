@@ -1,4 +1,4 @@
-# Net Shot
+# BatSim
 
 Android app that watches a net session filmed from behind the bowler and calls each shot: where the ball would have gone, where it would land and how many runs, against a field you set. This version plays a saved video at normal speed, exactly as a live camera would feed it. Live camera comes next.
 

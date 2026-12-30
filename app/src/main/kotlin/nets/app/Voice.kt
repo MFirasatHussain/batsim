@@ -44,8 +44,8 @@ class Voice(private val context: Context, private val heard: (List<String>) -> U
     private fun support(ask: Intent) {
         if (Build.VERSION.SDK_INT < 33) return
         ears?.checkRecognitionSupport(ask, context.mainExecutor, object : android.speech.RecognitionSupportCallback {
-            override fun onSupportResult(s: android.speech.RecognitionSupport) { Log.i("NetShot", "speech installed ${s.installedOnDeviceLanguages}, pending ${s.pendingOnDeviceLanguages}, can get ${s.supportedOnDeviceLanguages.filter { it.startsWith("en") }}") }
-            override fun onError(e: Int) { Log.w("NetShot", "speech support error $e") }
+            override fun onSupportResult(s: android.speech.RecognitionSupport) { Log.i("BatSim", "speech installed ${s.installedOnDeviceLanguages}, pending ${s.pendingOnDeviceLanguages}, can get ${s.supportedOnDeviceLanguages.filter { it.startsWith("en") }}") }
+            override fun onError(e: Int) { Log.w("BatSim", "speech support error $e") }
         })
     }
 
@@ -55,7 +55,7 @@ class Voice(private val context: Context, private val heard: (List<String>) -> U
         thread { try { ParcelFileDescriptor.AutoCloseOutputStream(write).use { o ->
             // at speaking speed, as a microphone would
             for (part in sound.readBytes().asList().chunked(3200)) { o.write(part.toByteArray()); Thread.sleep(100) }
-        } } catch (e: java.io.IOException) { Log.w("NetShot", "feeding", e) } }
+        } } catch (e: java.io.IOException) { Log.w("BatSim", "feeding", e) } }
         return read
     }
 
@@ -70,14 +70,14 @@ class Voice(private val context: Context, private val heard: (List<String>) -> U
     override fun onResults(b: Bundle?) {
         // Pixels can send the words only while listening and then an empty final answer, so the last words heard count too
         val l = (texts(b) + listOf(last)).filter { it.isNotBlank() }.distinct()
-        Log.i("NetShot", "speech final ${texts(b)}, last heard '$last'")
+        Log.i("BatSim", "speech final ${texts(b)}, last heard '$last'")
         stop()
         if (l.isEmpty()) trouble("Didn't catch that. Try again.", false) else heard(l)
     }
     override fun onPartialResults(b: Bundle?) { texts(b).firstOrNull { it.isNotBlank() }?.let { last = it; partly(it) } }
     private fun texts(b: Bundle?): List<String> = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }
     override fun onError(e: Int) {
-        Log.w("NetShot", "speech error $e"); stop()
+        Log.w("BatSim", "speech error $e"); stop()
         when (e) {
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> trouble("Didn't catch that. Try again.", false)
             SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> trouble("Android needs its English speech pack first.", true)

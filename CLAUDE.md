@@ -1,4 +1,4 @@
-# Net Shot: handoff notes
+# BatSim: handoff notes
 
 Android app for Firasat. One fixed phone behind the bowler films a net session. For each shot it tracks the ball, estimates where it would have gone on an open ground, and calls the runs against a set field. Tennis-ball cricket; the test reel is a left-handed batter. It does not need to be perfect. The aim is live results on his Pixel 11 Pro; he also has a spare Pixel 6a for testing.
 
@@ -12,6 +12,7 @@ README.md covers how to run things and what each module is. This file covers whe
 - Pixel 6a, short clip, two runs: 3 shots, 0.44 to 0.50 s typical, 0.80 s longest.
 - On the standard field the 6a gave the same run calls and directions as the desktop checker on all 36 shots.
 - Version 0.2 of the app opens with a welcome page, asks for the batter's hand and height, and has a camera check (`CameraCheck.kt`) and a gate for videos with no batter in the right place (`VideoCheck` in `People.kt`). Pose detection is Google ML Kit, on the phone. There is no login: it would need a server.
+- Version 0.5 (30 December) renames the app from Net Shot to BatSim (CricSim was taken on both stores), works out the batter's hand and animates field changes. The app ID (`com.mfirasat.netshot`), the settings file name and the laptop folder still say netshot. Changing the ID makes phones treat it as a new app without the saved sessions, and it can't change once the app is on the Play Store.
 - Version 0.4 (30 December) adds position names, fielding rules, ready-made fields and spoken moves on the field page.
 - Version 0.3 (30 December) adds the home page with the last session, a shot map with tappable shots, a slow-motion replay with the ball path (`Replay.kt`) and saved sessions (`Sessions.kt`, small JSON files in the app's own folder). Sessions link to the original video and don't copy it, so moving or deleting the video loses the replay but not the scores. Runs started with `run_on_phone.bat` are not saved.
 - Version 0.3 on the 6a: full reel through the video picker, 36 shots, no crashes. Also tried: restart, stopping early, deleting, a missing video, large text. The replay's path starts at bat contact as it should; whether it sits exactly on the ball was not confirmed. Timing was not measured again.
@@ -37,6 +38,8 @@ README.md covers how to run things and what each module is. This file covers whe
 - Ready-made fields are in `Plans.kt`. The spin ones follow crictoday.com; the pace ones are common practice, not from a source. He hasn't checked any of them.
 - The boundary is 55 m from the middle of the pitch (`Field.middle`), as in the real game. Before 0.4 it was measured from the batter, as in the Python version, so the self test compares with Python on that old layout.
 - Voice (`Voice.kt`, `Spoken.kt`) uses Android's on-device speech recogniser and plain word matching, one sentence per tap. He chose to leave a language model out for now.
+- The app works out the batter's hand from 20 moments in the video (`VideoCheck.look`): from behind the bowler a left-hander's toes point to the right of the picture. One picture is right about 4 times in 5, so it votes, and says it can't tell when the vote is weak. The setup page lets you change it, and Start scoring saves the hand as the batter's. Checked on 3 parts of the reel, the same 3 mirrored, and one video of his with a real right-hander (`PXL_20261222_151842089.mp4`): all right. The mirrored short clip came out as "can't tell". Videos named `reel1080*` skip all this and are always left-handed.
+- When the field changes, fielders walk to their new spots and new names pop in gold (`FieldView.walkTo`). `Field.walkedFrom` picks who goes where, so the order of fielders in a field can differ; compare fields as sets.
 - Field page tests: start the app with `--ez trial true` (standard field, saves nothing) and `--es speech file.pcm` (a 16 kHz mono 16-bit recording in the app's folder, used in place of the microphone).
 - Run calls depend on the field saved in the app, and `result.txt` lists it. Choose Standard field before comparing run calls with the desktop or Python. Moved fielders changed 5 calls on the second 6a run. Test runs started with `run_on_phone.bat` always use the standard field and a left-hander.
 - Speeds may read up to about 20% high: gravity measured from the ball's own flight came out at 12.1, not 9.8.

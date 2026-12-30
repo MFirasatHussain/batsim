@@ -64,7 +64,7 @@ class CameraCheck(private val activity: ComponentActivity, private val batter: B
         if (sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE) == null) shake = 0.0
         if (sensors.getDefaultSensor(Sensor.TYPE_GRAVITY) == null) held = null
         val f = ProcessCameraProvider.getInstance(activity)
-        f.addListener({ if (!closed) try { bind(f.get()) } catch (e: Exception) { Log.e("NetShot", "camera", e); broke("Couldn't open the camera. Close anything else using it and try again.") } }, activity.mainExecutor)
+        f.addListener({ if (!closed) try { bind(f.get()) } catch (e: Exception) { Log.e("BatSim", "camera", e); broke("Couldn't open the camera. Close anything else using it and try again.") } }, activity.mainExecutor)
     }
 
     private fun bind(p: ProcessCameraProvider) {
@@ -87,7 +87,7 @@ class CameraCheck(private val activity: ComponentActivity, private val batter: B
         if (size != null && focal != null) lens = focal / max(size.width, size.height).toDouble() * H
         fast = c.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.any { it.upper >= FPS } == true
         guide.lens = lens
-        Log.i("NetShot", "camera lens $lens px, 60 fps $fast")
+        Log.i("BatSim", "camera lens $lens px, 60 fps $fast")
     }
 
     @OptIn(ExperimentalGetImage::class)
@@ -103,7 +103,7 @@ class CameraCheck(private val activity: ComponentActivity, private val batter: B
             if (wrong != null || held != null) goodSince = 0 else if (goodSince == 0L) goodSince = now
             val v = Sighting(held, wrong, body?.let { Ready.distance(it, batter.metres, lens) }, fast, goodSince != 0L && now - goodSince > 1_500_000_000, body)
             activity.runOnUiThread { if (!closed) { guide.show(v); tell(v) } }
-        } catch (e: Exception) { if (!closed) Log.e("NetShot", "looking", e) } finally { p.close() }
+        } catch (e: Exception) { if (!closed) Log.e("BatSim", "looking", e) } finally { p.close() }
     }
 
     override fun onSensorChanged(e: SensorEvent) {

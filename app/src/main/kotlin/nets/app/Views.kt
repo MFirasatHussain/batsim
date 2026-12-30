@@ -1,5 +1,6 @@
 package nets.app
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -93,6 +94,43 @@ class FieldView(context: Context) : View(context) {
     private var held = -1
     private var before = ground
 
+    // ---------- moving ----------
+    /** A walk from old spots to the ones in [ground]. Places are in metres; [labels] is where the names sat. */
+    private class Walk(val start: Long, val x: DoubleArray, val y: DoubleArray, val names: List<String>, val labels: List<Label>, val wait: LongArray)
+    /** Where a name goes: across and down from its dot. */
+    private class Label(val across: Float, val down: Float)
+    private var walk: Walk? = null
+    private val newAt = LongArray(32)                                              // when each fielder last got a new name
+    private var refused = -1; private var refusedAt = 0L
+    private fun now() = android.os.SystemClock.uptimeMillis()
+
+    /** 0 at the old spot, 1 at the new one, slowing down at both ends. */
+    private fun along(i: Int): Double {
+        val w = walk ?: return 1.0
+        val t = ((now() - w.start - w.wait[i]) / WALK.toDouble()).coerceIn(0.0, 1.0)
+        return t * t * (3 - 2 * t)
+    }
+    private fun px(i: Int): Float { val w = walk; val f = ground.fielders[i]; return sx(if (w == null) f.x else w.x[i] + (f.x - w.x[i]) * along(i)) }
+    private fun py(i: Int): Float { val w = walk; val f = ground.fielders[i]; return sy(if (w == null) f.y else w.y[i] + (f.y - w.y[i]) * along(i)) }
+
+    /** Changes the field with everyone walking to their new spot. With animations turned off on the phone, it just changes. */
+    fun walkTo(to: Field) {
+        val from = ground
+        if (!ValueAnimator.areAnimatorsEnabled() || width == 0 || to.fielders.size != from.fielders.size) { walk = null; ground = to; return }
+        // from wherever they are now, even part-way through another walk
+        val x = DoubleArray(from.fielders.size) { val w = walk; val f = from.fielders[it]; if (w == null) f.x else w.x[it] + (f.x - w.x[it]) * along(it) }
+        val y = DoubleArray(x.size) { val w = walk; val f = from.fielders[it]; if (w == null) f.y else w.y[it] + (f.y - w.y[it]) * along(it) }
+        val old = layout(resources.displayMetrics.density)
+        val movers = to.fielders.indices.filter { hypot(to.fielders[it].x - x[it], to.fielders[it].y - y[it]) > .3 }
+        val wait = LongArray(x.size); movers.forEachIndexed { k, i -> wait[i] = k * 35L }
+        val t = now()
+        for (i in x.indices) if (to.fielders[i].name != from.fielders[i].name) newAt[i] = t + wait[i] + WALK * 6 / 10
+        walk = Walk(t, x, y, from.fielders.map { it.name }, old, wait)
+        ground = to
+    }
+
+    private fun mix(a: Int, b: Int, t: Float) = Color.rgb((Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(), (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(), (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt())
+
     private val r get() = min(width, height) / 2f - 6 * resources.displayMetrics.density
     private fun sx(x: Double) = width / 2f - leg * (x / ground.boundary).toFloat() * r
     private fun sy(y: Double) = height / 2f + ((y - ground.middle) / ground.boundary).toFloat() * r
@@ -127,20 +165,33 @@ class FieldView(context: Context) : View(context) {
             val hot = p?.outcome?.fielder?.name == f.name
             val still = editable && f.fixed
             paint.color = if (hot) Ink.gold else if (still) Ink.soft else if (f.name in wrong) Ink.out else Color.WHITE
-            canvas.drawCircle(sx(f.x), sy(f.y), (if (i == held) 9f else if (still) 4.5f else if (editable) 6.5f else if (hot) 5f else 3.5f) * d, paint)
+            val x = px(i); val y = py(i); val w = walk
+            if (w != null && along(i) > 0 && along(i) < 1) {
+                // a trail that catches up with them
+                val c = paint.color; paint.strokeWidth = 2 * d; paint.strokeCap = Paint.Cap.ROUND; paint.alpha = (110 * (1 - along(i))).toInt()
+                canvas.drawLine(sx(w.x[i]), sy(w.y[i]), x, y, paint); paint.color = c
+            }
+            canvas.drawCircle(x, y, (if (i == held) 9f else if (still) 4.5f else if (editable) 6.5f else if (hot) 5f else 3.5f) * d, paint)
+            if (i == refused) {
+                val t = (now() - refusedAt) / 700f
+                if (t < 1) { paint.style = Paint.Style.STROKE; paint.color = Ink.out; paint.alpha = (255 * (1 - t)).toInt(); paint.strokeWidth = 2.5f * d; canvas.drawCircle(x, y, (9 + 12 * t) * d, paint); paint.style = Paint.Style.FILL }
+            }
         }
         if (editable) names(canvas, d, wrong)
+        // keep drawing while anything is still moving or settling
+        val t = now()
+        if (walk?.let { w -> t > w.start + WALK + (w.wait.maxOrNull() ?: 0) } == true) walk = null
+        if (walk != null || newAt.any { t < it + SETTLE } || refused >= 0 && t < refusedAt + 700) postInvalidateOnAnimation()
     }
 
-    /** Writes each name in the first free place around its dot, so a slip cordon can still be read. */
-    private fun names(canvas: Canvas, d: Float, wrong: Set<String>) {
-        val taken = ArrayList<RectF>()
+    /** Finds the first free place around each dot, where the fielders will end up, so a slip cordon can still be read. */
+    private fun layout(d: Float): List<Label> {
+        val taken = ArrayList<RectF>(); val out = arrayOfNulls<Label>(ground.fielders.size)
         ground.fielders.forEachIndexed { i, f -> if (i != held) taken += RectF(sx(f.x) - 5 * d, sy(f.y) - 5 * d, sx(f.x) + 5 * d, sy(f.y) + 5 * d) }
         // fielders far from the bat first: they have room, and the crowded ones work around them
-        val order = ground.fielders.indices.sortedWith(compareBy({ it != held }, { -ground.fielders[it].distance }))
-        for (i in order) {
+        for (i in ground.fielders.indices.sortedWith(compareBy({ it != held }, { -ground.fielders[it].distance }))) {
             val f = ground.fielders[i]; val big = i == held
-            paint.textSize = (if (big) 16 else 11) * d; paint.color = if (f.fixed) Ink.soft else if (f.name in wrong) Ink.out else Color.WHITE
+            paint.textSize = (if (big) 16 else 11) * d
             val w = paint.measureText(f.name) / 2 + d; val h = paint.textSize; val x = sx(f.x); val y = sy(f.y)
             // middle of the name, across and down from the dot; above the finger while it's being dragged
             val tries = if (big) listOf(0f to if (y > 60 * d) -40 * d else 44 * d) else listOf(0f to 15 * d, 0f to -14 * d, w + 9 * d to 0f, -w - 9 * d to 0f,
@@ -149,13 +200,36 @@ class FieldView(context: Context) : View(context) {
             val boxes = tries.map { (a, b) -> val m = (x + a).coerceIn(w, max(w, width - w)); RectF(m - w, y + b - h / 2, m + w, y + b + h / 2) }
             val box = boxes.firstOrNull { b -> taken.none { RectF.intersects(it, b) } } ?: boxes[0]
             taken += box
-            // a name that had to go further off gets a thin line back to its dot
-            if (hypot(box.centerX() - x, box.centerY() - y) - w > 24 * d || abs(box.centerY() - y) > 30 * d && !big) {
-                val c = paint.color; paint.strokeWidth = d; paint.alpha = 150
-                canvas.drawLine(x, y, x.coerceIn(box.left, box.right), if (box.centerY() < y) box.bottom else box.top, paint); paint.color = c
-            }
-            canvas.drawText(f.name, box.centerX(), box.bottom - h * .15f, paint)
+            out[i] = Label(box.centerX() - x, box.centerY() - y)
         }
+        return out.map { it!! }
+    }
+
+    /** Writes the names. During a walk the old name fades out and the new one pops in gold, then settles. */
+    private fun names(canvas: Canvas, d: Float, wrong: Set<String>) {
+        val spots = layout(d); val walking = walk; val t = now()
+        for (i in ground.fielders.indices) {
+            val f = ground.fielders[i]; val big = i == held; val x = px(i); val y = py(i); val k = along(i).toFloat()
+            val from = walking?.labels?.get(i) ?: spots[i]
+            val across = from.across + (spots[i].across - from.across) * k; val down = from.down + (spots[i].down - from.down) * k
+            val plain = if (f.fixed) Ink.soft else if (f.name in wrong) Ink.out else Color.WHITE
+            fun write(name: String, color: Int, alpha: Float, grow: Float) {
+                val h = (if (big) 16 else 11) * d * grow
+                paint.textSize = h; paint.color = color; paint.alpha = (255 * alpha.coerceIn(0f, 1f)).toInt()
+                val w = paint.measureText(name) / 2 + d; val m = (x + across).coerceIn(w, max(w, width - w)); val top = y + down - h / 2
+                // a name that had to go further off gets a thin line back to its dot
+                if (abs(down) > 30 * d && !big) { val a = paint.alpha; paint.strokeWidth = d; paint.alpha = a * 6 / 10; canvas.drawLine(x, y, x.coerceIn(m - w, m + w), if (down < 0) top + h else top, paint); paint.alpha = a }
+                canvas.drawText(name, m, top + h * .85f, paint)
+            }
+            val was = walking?.names?.get(i)
+            val age = (t - newAt[i]).toFloat()
+            if (was != null && was != f.name && age < 0) write(was, plain, 1 - k * 2.2f, 1f)
+            else if (age in 0f..SETTLE.toFloat() && newAt[i] > 0) {
+                val pop = (age / 260).coerceAtMost(1f)
+                write(f.name, if (plain == Color.WHITE) mix(Ink.gold, plain, ((age - 500) / (SETTLE - 500)).coerceIn(0f, 1f)) else plain, .3f + pop, 1.45f - .45f * pop)
+            } else write(f.name, plain, 1f, 1f)
+        }
+        paint.alpha = 255
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -165,20 +239,23 @@ class FieldView(context: Context) : View(context) {
                 val near = ground.fielders.indices.filter { !ground.fielders[it].fixed }.minByOrNull { hypot(sx(ground.fielders[it].x) - e.x, sy(ground.fielders[it].y) - e.y) } ?: return false
                 val f = ground.fielders[near]
                 if (hypot(sx(f.x) - e.x, sy(f.y) - e.y) > 36 * resources.displayMetrics.density) return false
-                held = near; before = ground
+                walk = null; refused = -1; held = near; before = ground
                 parent.requestDisallowInterceptTouchEvent(true)
             }
             MotionEvent.ACTION_MOVE -> if (held >= 0) {
                 val x = leg * (width / 2f - e.x) / r * ground.boundary; val y = (e.y - height / 2f) / r * ground.boundary + ground.middle
                 val f = ground.inside(ground.fielders[held].copy(angle = Math.toDegrees(atan2(x, y)), distance = max(2.0, hypot(x, y))))
-                ground = ground.copy(fielders = ground.fielders.mapIndexed { i, g -> if (i == held) f else g }).named()
+                ground = ground.copy(fielders = ground.fielders.mapIndexed { i, g -> if (i == held) f else g }).named().also { next ->
+                    for (i in next.fielders.indices) if (next.fielders[i].name != ground.fielders[i].name && ValueAnimator.areAnimatorsEnabled()) newAt[i] = now()
+                    if (next.fielders[held].name != ground.fielders[held].name) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (held >= 0) {
-                held = -1
+                val who = held; held = -1
                 // a field that is already illegal can still be put right one fielder at a time
                 val worse = rules.excess(ground) > rules.excess(before)
                 val why = if (worse) (rules.broken(ground).firstOrNull { b -> b.over > (rules.broken(before).firstOrNull { it.words == b.words }?.over ?: 0) })?.words else null
-                if (worse || e.actionMasked == MotionEvent.ACTION_CANCEL) ground = before
+                if (worse || e.actionMasked == MotionEvent.ACTION_CANCEL) { walkTo(before); refused = who; refusedAt = now(); if (worse) performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }
                 invalidate(); onDropped?.invoke(ground, why)
                 if (e.actionMasked == MotionEvent.ACTION_UP) performClick()
             }
@@ -186,4 +263,6 @@ class FieldView(context: Context) : View(context) {
         return true
     }
     override fun performClick(): Boolean { super.performClick(); return true }
+
+    private companion object { const val WALK = 520L; const val SETTLE = 1300L }
 }

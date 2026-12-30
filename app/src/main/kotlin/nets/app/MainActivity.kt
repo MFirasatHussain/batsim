@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         val c = page(null)
         val s = look.column()
         s.put(ImageView(this).apply { setImageResource(R.drawable.icon); scaleType = ImageView.ScaleType.FIT_START }, 24, look.dp(96))
-        s.put(look.text("Net Shot", 40f, bold = true), 16)
+        s.put(look.text("BatSim", 40f, bold = true), 16)
         s.put(look.text("See what your net shots would have scored on a real ground.", 20f), 6)
         for ((head, line) in listOf(
             "Film from behind the bowler" to "Phone upright on a stand, chest high, about 7 metres from the batter.",
@@ -176,7 +176,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         uri = null; report = null
         val b = batter ?: return welcome()
         val c = page(null)
-        c.put(look.text(if (b.name.isEmpty()) "Net Shot" else "Hi ${b.name}", 32f, bold = true), 4)
+        c.put(look.text(if (b.name.isEmpty()) "BatSim" else "Hi ${b.name}", 32f, bold = true), 4)
         if (problem != null) c.put(look.text(problem, 16f, Ink.out), 10)
         val s = look.column()
         val all = sessions.all()
@@ -300,15 +300,15 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         c.put(look.row(look.button("Previous") { shot(e, i - 1, back) }.apply { look.allowPlain(this, i > 0) }, look.button("Next") { shot(e, i + 1, back) }.apply { look.allowPlain(this, i < e.shots.lastIndex) }), 8)
     }
 
-    private fun share(e: Session) = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Net Shot results").putExtra(Intent.EXTRA_TEXT, e.words()), "Share results"))
+    private fun share(e: Session) = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "BatSim results").putExtra(Intent.EXTRA_TEXT, e.words()), "Share results"))
 
     /** Keeps what was found and shows it. Test runs are shown but not kept. */
     private fun conclude() {
         val shots = answers.map { SavedShot.of(it) }
-        val fielders = if (field == Field.standard) "standard" else field.fielders.joinToString(";") { String.format(Locale.US, "%s,%.1f,%.1f", it.name, it.angle, it.distance) }
+        val fielders = if (field.fielders.toSet() == Field.standard.fielders.toSet()) "standard" else field.fielders.joinToString(";") { String.format(Locale.US, "%s,%.1f,%.1f", it.name, it.angle, it.distance) }
         val e = Session(System.currentTimeMillis(), name, uri.toString(), leftHanded, batter?.name.orEmpty(), fielders, field.boundary, shots)
         var kept = true
-        if (!auto && shots.isNotEmpty()) try { sessions.save(e) } catch (x: Exception) { Log.e("NetShot", "saving", x); kept = false }
+        if (!auto && shots.isNotEmpty()) try { sessions.save(e) } catch (x: Exception) { Log.e("BatSim", "saving", x); kept = false }
         results(e) { home(null) }
         if (!kept) Toast.makeText(this, "Couldn't save this session. The phone may be full.", Toast.LENGTH_LONG).show()
     }
@@ -321,15 +321,16 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         set(v) = if (trial) trialRules = v else prefs.edit().putString("rules", v.name).apply()
 
     /** [note] is shown first, in place of whether the field is legal. */
-    private fun fielders(note: String? = null) {
+    private fun fielders(note: String? = null, from: Field? = null) {
         val c = page { home(null) }
         c.put(look.text("Set the field", 30f, bold = true), 8)
         c.put(look.text("Drag a fielder to move them. Leg side is on the ${if (leftHanded) "left" else "right"}.", 16f, Ink.soft), 2)
         val says = look.text("", 16f).apply { minLines = 2; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-        val f = FieldView(this).apply { leftHanded = this@MainActivity.leftHanded; ground = field; rules = this@MainActivity.rules; editable = true }
+        val f = FieldView(this).apply { leftHanded = this@MainActivity.leftHanded; ground = from ?: field; rules = this@MainActivity.rules; editable = true }
+        if (from != null) f.postDelayed({ f.walkTo(field) }, 180)               // once the page has settled, so the move is seen
         fun say(s: String, color: Int = Ink.text) { says.text = s; says.setTextColor(color) }
         fun state() = rules.broken(field).let { b -> if (b.isEmpty()) say("Legal under ${rules.title} rules", Ink.soft) else say(b.joinToString("\n") { it.words }, Ink.out) }
-        fun use(g: Field) { field = g; f.ground = g; saveField() }
+        fun use(g: Field, walk: Boolean = false) { field = g; if (walk) f.walkTo(g) else if (f.ground != g) f.ground = g; saveField() }
         f.onDropped = { g, why -> if (why != null) say("Sent back. $why", Ink.out) else { use(g); state() } }
         c.put(f, 8, 0, 1f)
         c.put(says, 8)
@@ -342,9 +343,9 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         }
         val mic = look.button("Speak")
         val v = Voice(this, { guesses ->
-            mic.text = "Speak"; Log.i("NetShot", "heard $guesses")
+            mic.text = "Speak"; Log.i("BatSim", "heard $guesses")
             val a = Spoken.best(field, rules, guesses)
-            if (a?.field != null) { use(a.field!!); say(a.words, Ink.ball) }
+            if (a?.field != null) { use(a.field!!.walkedFrom(field).let { g -> if (a.words == "Standard field") g else a.field!! }, true); say(a.words, Ink.ball) }
             else say("\u201C${guesses[0]}\u201D\n" + (a?.words ?: "Try \u201Cmove cover to extra cover\u201D."), Ink.out)
         }, { say("\u201C$it\u201D", Ink.soft) }, { words, pack ->
             mic.text = "Speak"; say(words, Ink.out)
@@ -373,7 +374,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         c.put(look.text("For a ${if (leftHanded) "left" else "right"}-handed batter. Change that under Batter.", 16f, Ink.soft), 2)
         val list = look.column()
         val picks = ArrayList<Pair<Bowling, Button>>()
-        fun use(g: Field, r: Rules, title: String) { field = g; rules = r; saveField(); fielders("$title set, with ${r.title} rules") }
+        fun use(g: Field, r: Rules, title: String) { val old = field; field = g.walkedFrom(old); rules = r; saveField(); fielders("$title set, with ${r.title} rules", old) }
         fun entry(title: String, about: String, g: Field, r: Rules) = look.card("", "") { use(g, r, title) }.apply {
             removeAllViews(); contentDescription = "$title. $about"
             addView(LinearLayout(this@MainActivity).apply {
@@ -405,7 +406,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
     private fun askCamera(blocked: Boolean = false) {
         val c = page { home(null) }
         askingCamera = true
-        c.put(look.text("Let Net Shot see the net", 30f, bold = true), 8)
+        c.put(look.text("Let BatSim see the net", 30f, bold = true), 8)
         c.put(look.text("The camera check looks for the batter and measures how far away they are. It doesn't record or save anything.", 17f), 10)
         if (blocked) c.put(look.text("Camera access is off. In Settings, open Permissions, then Camera, and allow it.", 17f, Ink.gold), 16)
         c.put(View(this), height = 0, weight = 1f)
@@ -478,7 +479,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         var n = "video"
         contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) n = it.getString(0) ?: n }
         // lets saved sessions replay this video after the app is closed
-        try { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e: SecurityException) { Log.w("NetShot", "can't keep access to the video", e) }
+        try { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e: SecurityException) { Log.w("BatSim", "can't keep access to the video", e) }
         open(u, n)
     }
 
@@ -492,17 +493,17 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         if (joins.isNotEmpty()) { run(Camera(joins.getValue(0)), joins); return }  // the batter in the reel is left-handed
         val c = page { home(null) }
         c.put(look.text("Looking for the batter...", 24f, bold = true), 24)
-        c.put(look.text("Checking this is filmed from behind the bowler.", 16f, Ink.soft), 4)
+        c.put(look.text("Checking this is filmed from behind the bowler, and which way they bat.", 16f, Ink.soft), 4)
         c.put(ProgressBar(this), 32)
         val who = batter ?: Batter("", true, 175)
         thread {
             try {
                 val (first, facts) = Runner.firstPicture(this, u)              // also turns down videos that can't be read
-                val g = try { VideoCheck.look(this, u, facts.seconds, who) } catch (e: Exception) { Log.e("NetShot", "looking for a batter", e); null }
-                Log.i("NetShot", "CHECK batter=${g?.body != null} feet=${g?.body?.let { Ready.feet(it).toInt() }} metres=${g?.body?.let { "%.1f".format(Locale.US, Ready.distance(it, who.metres, VideoCheck.LENS)) }}")
-                runOnUiThread { if (uri == u && !isDestroyed) { if (g?.body != null) setup(g.rgb, facts, g.body) else unsure(g?.rgb ?: first, facts) } }
+                val g = try { VideoCheck.look(this, u, facts.seconds, who) } catch (e: Exception) { Log.e("BatSim", "looking for a batter", e); null }
+                Log.i("BatSim", "CHECK batter=${g?.body != null} left=${g?.left} feet=${g?.body?.let { Ready.feet(it).toInt() }} metres=${g?.body?.let { "%.1f".format(Locale.US, Ready.distance(it, who.metres, VideoCheck.LENS)) }}")
+                runOnUiThread { if (uri == u && !isDestroyed) { if (g?.body != null) setup(g.rgb, facts, g.body, g.left) else unsure(g?.rgb ?: first, facts) } }
             } catch (e: Exception) {
-                Log.e("NetShot", "opening", e)
+                Log.e("BatSim", "opening", e)
                 val m = (e as? BadVideo)?.message ?: "Couldn't open that video."
                 runOnUiThread { if (uri == u && !isDestroyed) home(m) }
             }
@@ -519,7 +520,8 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         c.put(look.button("It is a net session, carry on") { setup(picture, facts, null) }, 10)
     }
 
-    private fun setup(picture: IntArray, facts: VideoFacts, body: Body?) {
+    /** [seen] is the hand the app worked out from the video, or null if it couldn't tell. */
+    private fun setup(picture: IntArray, facts: VideoFacts, body: Body?, seen: Boolean? = null) {
         val c = page { home(null) }
         c.put(look.text(if (body != null) "Found the batter" else "Line up the camera", 26f, bold = true))
         c.put(look.text((if (body != null) "Check the flat line is where their feet touch the ground. " else "Drag the flat line to where the batter's feet touch the ground. ") + "Then drag the upright line to the middle of the pitch.", 15f, Ink.soft), 4)
@@ -529,10 +531,16 @@ class MainActivity : ComponentActivity(), Runner.Listener {
             middle = prefs.getFloat("middle", 480f); show(picture)
         }
         c.put(v, 10, 0, 1f)
-        val hand = look.text("Scoring for a ${if (leftHanded) "left" else "right"}-handed batter.", 15f, Ink.soft)
-        c.put(hand, 8)
+        var left = seen ?: leftHanded
+        c.put(look.text(if (seen != null) "Looks like a ${if (seen) "left" else "right"}-hander. Tap the other one if that's wrong." else "I couldn't tell which way they bat. Check this is right.", 15f, if (seen != null) Ink.soft else Ink.gold), 8)
+        val l = look.button("Left-handed"); val r = look.button("Right-handed")
+        fun show() { look.paint(l, left); look.paint(r, !left); l.isSelected = left; r.isSelected = !left }
+        l.setOnClickListener { left = true; show() }; r.setOnClickListener { left = false; show() }; show()
+        c.put(look.row(l, r), 6)
         c.put(look.row(look.button("Back") { home(null) }, look.button("Start scoring", true) {
             prefs.edit().putFloat("feet", v.feet).putFloat("middle", v.middle).apply()
+            // the field pages and the results follow this batter too
+            batter = (batter ?: Batter("", left, 175)).copy(leftHanded = left).also { it.save(prefs) }
             run(Camera.fromFeet(v.feet.toDouble(), v.middle.toDouble()).copy(leftHanded = leftHanded), emptyMap())
         }), 10)
     }
@@ -573,22 +581,22 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         score.text = String.format(Locale.US, "Shot %d, answered in %.2f s\n%.0f%% of re-runs agree", answers.size, a.delay, p.agree * 100)
     }
 
-    override fun failed(message: String) = ui { runner = null; Log.i("NetShot", "FAILED $message"); if (answers.isEmpty()) home(message) else { conclude(); Toast.makeText(this, message, Toast.LENGTH_LONG).show() } }
+    override fun failed(message: String) = ui { runner = null; Log.i("BatSim", "FAILED $message"); if (answers.isEmpty()) home(message) else { conclude(); Toast.makeText(this, message, Toast.LENGTH_LONG).show() } }
 
     override fun finished(r: Report) = ui {
         runner = null; report = r
-        Log.i("NetShot", "DONE shots=${r.answers.size} frames=${r.frames}")
+        Log.i("BatSim", "DONE shots=${r.answers.size} frames=${r.frames}")
         if (auto) File(getExternalFilesDir(null), "result.txt").writeText(log(r))
         conclude()
     }
 
     private fun log(r: Report) = buildString {
         val waits = r.answers.map { it.delay.toFloat() }
-        appendLine("Net Shot 0.4 on ${android.os.Build.MODEL}, ${Finders.all[finder]().name}, $name")
+        appendLine("BatSim 0.5 on ${android.os.Build.MODEL}, ${Finders.all[finder]().name}, $name")
         appendLine(String.format(Locale.US, "hit to answer: middle %.2f s, longest %.2f s", Timing.at(waits, .5), waits.maxOrNull() ?: 0f))
         appendLine(String.format(Locale.US, "per frame: middle %.1f ms, slowest 1%% %.1f ms; search %.1f ms; flight fit %.1f ms", r.perFrame, r.slow, r.find, r.solve))
         appendLine(String.format(Locale.US, "busy %.0f%%, most it fell behind %.2f s, reading the video %.1f ms a frame", r.busy * 100, r.behind, r.decode))
-        appendLine("batter ${if (leftHanded) "left" else "right"}-handed, field: " + if (field == Field.standard) "standard" else field.fielders.joinToString { String.format(Locale.US, "%s %.0f deg %.0f m", it.name, it.angle, it.distance) })
+        appendLine("batter ${if (leftHanded) "left" else "right"}-handed, field: " + if (field.fielders.toSet() == Field.standard.fielders.toSet()) "standard" else field.fielders.joinToString { String.format(Locale.US, "%s %.0f deg %.0f m", it.name, it.angle, it.distance) })
         appendLine("${r.frames} frames, ${r.cracks} cracks heard, ${r.answers.size} shots")
         appendLine("shot,time_s,result,speed_kmh,angle,lift,region,lands_m,points,score,delay_s")
         r.answers.forEachIndexed { i, a ->

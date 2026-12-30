@@ -94,6 +94,9 @@ fun main(args: Array<String>) {
     val plans = Bowling.entries.flatMap { b -> listOf(true, false).flatMap { l -> Plan.all(b, l) } }
     val poor = plans.filter { it.field.fielders.size != 11 || it.field.named() != it.field || it.rules.excess(it.field) != 0 }
     say("${plans.size} ready-made fields are legal and named right", poor.isEmpty(), poor.joinToString { p -> p.title + " " + p.rules.broken(p.field).joinToString { it.words } + " " + p.field.named().fielders.map { it.name } })
+    fun walk(a: Field, b: Field) = a.fielders.indices.sumOf { hypot(a.fielders[it].x - b.fielders[it].x, a.fielders[it].y - b.fielders[it].y) }
+    val walks = plans.flatMap { a -> plans.map { b -> Triple(a.field, b.field, b.field.walkedFrom(a.field)) } }
+    say("fielders take short walks to a new field", walks.all { (a, b, w) -> w.fielders.toSet() == b.fielders.toSet() && a.fielders.indices.all { a.fielders[it].fixed == w.fielders[it].fixed } && walk(a, w) <= walk(a, b) + 1e-6 } && plans.all { it.field.walkedFrom(it.field) == it.field }, "${walks.size} changes, %.0f m walked instead of %.0f".format(walks.sumOf { walk(it.first, it.third) } / walks.size, walks.sumOf { walk(it.first, it.second) } / walks.size))
     val talk = listOf("Move third man to short third" to "Short third", "I want a fielder at gully please" to "Gully", "put cover at extra cover" to "Extra cover", "bring 3rd man in" to "Short third", "push mid on back" to "Long-on", "Bring deep mid-wicket in" to "Forward square leg|Midwicket 2|Forward midwicket",
         "mid off to long of" to "Long-off", "can I have a slip" to "First slip", "deep mid wicket to cow corner" to "Cow corner", "point to deep backward point" to "Deep backward point", "square lag to short fine leg" to "Short fine leg")
     val misheard = talk.filter { (s, want) -> Spoken.apply(Field.standard, Rules.T20, s)?.field?.fielders?.any { it.name in want.split('|') } != true }

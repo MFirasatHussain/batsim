@@ -72,7 +72,7 @@ class Runner(
                 }
             }
             put(Item(0, null, FloatArray(0), true))
-        } catch (e: BadVideo) { fail(e.message!!) } catch (e: Exception) { android.util.Log.e("NetShot", "reading", e); fail("Couldn't read that video (${e.javaClass.simpleName}).") }
+        } catch (e: BadVideo) { fail(e.message!!) } catch (e: Exception) { android.util.Log.e("BatSim", "reading", e); fail("Couldn't read that video (${e.javaClass.simpleName}).") }
     }
 
     private fun fail(m: String) { if (!stop) { stop = true; listener.failed(m) } }
@@ -101,7 +101,7 @@ class Runner(
                 if (s != null && r != null) { val w = Answer(s, r, free - s.hitFrame / FPS); answers += w; if (!stop) listener.answer(w) }
                 i.frame?.let { f -> if (i.n % 2 == 0 && !stop) listener.picture(paint(f), i.n); f.release() }
             }
-        } catch (e: Exception) { android.util.Log.e("NetShot", "predicting", e); fail("The predictor stopped (${e.javaClass.simpleName}).") }
+        } catch (e: Exception) { android.util.Log.e("BatSim", "predicting", e); fail("The predictor stopped (${e.javaClass.simpleName}).") }
     }
 
     private fun paint(f: Frame): IntArray {

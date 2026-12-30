@@ -62,7 +62,7 @@ class Session(val id: Long, val video: String, val uri: String, val leftHanded: 
 
     /** Plain words, for sending to someone. */
     fun words() = buildString {
-        appendLine("Net Shot: $score from $count" + if (batter.isEmpty()) "" else " ($batter)")
+        appendLine("BatSim: $score from $count" + if (batter.isEmpty()) "" else " ($batter)")
         appendLine(date); appendLine()
         shots.forEachIndexed { i, s -> appendLine(String.format(Locale.US, "%d. %s, %.0f km/h towards %s (%s)", i + 1, s.call, s.speed, s.region, s.sure.lowercase(Locale.US))) }
         append("\nEstimates from one phone camera.")
@@ -87,7 +87,7 @@ class Sessions(context: Context) {
         try {
             val j = JSONObject(f.readText()); val a = j.getJSONArray("shots")
             Session(j.getLong("id"), j.getString("video"), j.getString("uri"), j.getBoolean("left"), j.getString("batter"), j.getString("field"), j.getDouble("boundary"), List(a.length()) { SavedShot.of(a.getJSONObject(it)) })
-        } catch (e: Exception) { Log.e("NetShot", "session ${f.name}", e); null }
+        } catch (e: Exception) { Log.e("BatSim", "session ${f.name}", e); null }
     }.sortedByDescending { it.id }
 
     fun delete(s: Session) { File(dir, "${s.id}.json").delete() }

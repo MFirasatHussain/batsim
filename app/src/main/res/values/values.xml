@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Net Shot</string>
+    <string name="app_name">BatSim</string>
     <style name="App" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorAccent">#E4FF3D</item>
         <item name="android:windowBackground">#FF10200F</item>

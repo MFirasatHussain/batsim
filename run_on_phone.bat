@@ -35,7 +35,7 @@ timeout /t 3 /nobreak >nul
 set /a TRIES-=1
 if %TRIES% gtr 0 goto wait
 echo It never finished. The app's own messages:
-"%ADB%" logcat -d -s NetShot AndroidRuntime
+"%ADB%" logcat -d -s BatSim AndroidRuntime
 goto end
 :got
 echo.

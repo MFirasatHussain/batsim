@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "nets.app"
     compileSdk = 35
-    defaultConfig { applicationId = "com.mfirasat.netshot"; minSdk = 30; targetSdk = 35; versionCode = 3; versionName = "0.4"
+    defaultConfig { applicationId = "com.mfirasat.netshot"; minSdk = 30; targetSdk = 35; versionCode = 4; versionName = "0.5"
         // 64-bit phones and the emulator: the batter finder is large, so leave the others out
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

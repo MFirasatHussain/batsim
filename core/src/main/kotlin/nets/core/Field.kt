@@ -22,6 +22,24 @@ data class Fielder(val name: String, val angle: Double, val distance: Double) {
 
 /** [boundary] is measured from the middle of the pitch, which is [middle] metres up the pitch from the batter. */
 data class Field(val boundary: Double, val fielders: List<Fielder>, val middle: Double = Positions.PITCH / 2) {
+    /** The same field with its fielders listed so that each one in [from] has the shortest walk, and nobody's paths cross. */
+    fun walkedFrom(from: Field): Field {
+        if (from.fielders.size != fielders.size) return this
+        val list = from.fielders.map { f -> if (f.fixed) fielders.firstOrNull { it.name == f.name } ?: return this else null }.toMutableList()
+        val rest = fielders.filter { !it.fixed }.iterator()
+        for (i in list.indices) if (list[i] == null) { if (!rest.hasNext()) return this; list[i] = rest.next() }
+        fun far(i: Int, f: Fielder) = hypot(from.fielders[i].x - f.x, from.fielders[i].y - f.y)
+        var again = true
+        while (again) {
+            again = false
+            for (i in list.indices) for (j in 0 until i) {
+                val a = list[i]!!; val b = list[j]!!
+                if (!a.fixed && !b.fixed && far(i, b) + far(j, a) < far(i, a) + far(j, b) - 1e-6) { list[i] = b; list[j] = a; again = true }
+            }
+        }
+        return copy(fielders = list.map { it!! })
+    }
+
     /** How far a spot is from the middle of the ground. */
     fun out(x: Double, y: Double) = hypot(x, y - middle)
 
