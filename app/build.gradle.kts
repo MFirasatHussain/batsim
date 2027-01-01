@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "nets.app"
     compileSdk = 35
-    defaultConfig { applicationId = "com.mfirasat.netshot"; minSdk = 30; targetSdk = 35; versionCode = 6; versionName = "0.7"
+    defaultConfig { applicationId = "com.mfirasat.netshot"; minSdk = 30; targetSdk = 35; versionCode = 7; versionName = "0.8"
         // 64-bit phones and the emulator: the batter finder is large, so leave the others out
         // -Pshare makes a smaller file to send to someone: real phones only, and packed tighter
         ndk { abiFilters += if (project.hasProperty("share")) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64") }

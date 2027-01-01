@@ -750,7 +750,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
 
     private fun log(r: Report) = buildString {
         val waits = r.answers.map { it.delay.toFloat() }
-        appendLine("BatSim 0.7 on ${android.os.Build.MODEL}, ${Finders.all[finder]().name}, $name")
+        appendLine("BatSim 0.8 on ${android.os.Build.MODEL}, ${Finders.all[finder]().name}, $name")
         appendLine(String.format(Locale.US, "hit to answer: middle %.2f s, longest %.2f s", Timing.at(waits, .5), waits.maxOrNull() ?: 0f))
         appendLine(String.format(Locale.US, "per frame: middle %.1f ms, slowest 1%% %.1f ms; search %.1f ms; flight fit %.1f ms", r.perFrame, r.slow, r.find, r.solve))
         appendLine(String.format(Locale.US, "busy %.0f%%, most it fell behind %.2f s, reading the video %.1f ms a frame", r.busy * 100, r.behind, r.decode))

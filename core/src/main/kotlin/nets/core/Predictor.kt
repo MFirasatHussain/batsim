@@ -113,6 +113,7 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
             if ((k >= 24 && k - j.tried >= 2) || k >= 60) {
                 j.tried = k
                 out = finish(j, k)
+                if (log != null && (out != null || k >= 60)) log?.invoke("seen " + (13..minOf(k, 45)).filter { j.spots[it] != null }.joinToString(" ") { m -> "$m:" + j.spots[m]!!.filter { camera.nearBat(it.x, it.y) && it.area >= 20 }.joinToString("+") { "%.0f,%.0f/%.0f/%.0f".format(it.x, it.y, it.minor, it.area) } })
                 if (out != null || k >= 60) { drop(j); it.remove() }
             }
         }
@@ -158,10 +159,13 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
     }
 
     private fun finish(j: Job, k: Int): Shot? {
-        val b = Linker.link(j.spots, k, camera) ?: return null
+        val l = Linker.link(j.spots, k, camera)
+        // a long path that joins up well is a shot; otherwise see if the ball went behind
+        val back = if (j.seenBowled && !j.soft && (l == null || l.spots.size < 5)) Linker.behind(j.spots, k, camera) else null
+        val b = back ?: l ?: return null
         if (!b.finished && k < 60) return null
         if (!j.seenBowled && b.score < 3.6) return null              // nobody seen bowling, so it has to look very much like a shot
-        if (b.score < 5 && k < 36) return null                       // not sure yet: look a little longer
+        if (!b.away && b.score < 5 && k < 36) return null                       // not sure yet: look a little longer
         val e = b.spots.size - 1; val t = b.frames
         val vx = (b.spots[e].x - b.spots[e - 2].x) / (t[e] - t[e - 2]); val vy = (b.spots[e].y - b.spots[e - 2].y) / (t[e] - t[e - 2])
         var lx = b.spots[e].x; var ly = b.spots[e].y; var lt = t[e]
@@ -180,7 +184,7 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
         val t0 = System.nanoTime()
         val net = if (widths.size >= 3) NetHit(median(widths.toDoubleArray()), widths.size) else null
         val seen = b.spots.mapIndexed { i, s -> Seen(t[i].toDouble(), s.x, s.y, size(j, s)?.minor ?: Double.NaN) }
-        val f = Physics.solve(seen, net, camera)
+        val f = Physics.solve(seen, net, camera, b.away && b.finished)
         timing.solve += ms(t0)
         return Shot(j.hit, n, f, seen, t[0] - j.offset, b.score, bowled.since(j.hit), after)
     }

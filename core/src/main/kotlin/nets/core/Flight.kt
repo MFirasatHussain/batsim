@@ -67,6 +67,9 @@ class NetHit(val width: Double, val frames: Int)
 class Flight(val p: DoubleArray, val cov: Array<DoubleArray>)
 
 object Physics {
+    /** From the batter to the back net. Judged from the picture of this one net. */
+    private const val BACK = 1.3
+
     /** Flies a ball from [p] (position then speed) and writes where it is at each time in [ts]. */
     fun fly(p: DoubleArray, ts: DoubleArray, out: DoubleArray) {
         var x = p[0]; var y = p[1]; var z = p[2]; var vx = p[3]; var vy = p[4]; var vz = p[5]
@@ -89,22 +92,23 @@ object Physics {
     private fun soft(s: Double) = sign(s) * sqrt(2 * (sqrt(1 + s * s) - 1))
 
     /** Finds the one real flight that best explains everything that was seen. */
-    fun solve(all: List<Seen>, net: NetHit?, cam: Camera): Flight {
+    fun solve(all: List<Seen>, net: NetHit?, cam: Camera, away: Boolean = false): Flight {
         val full = all.last()
         val v = DoubleArray(all.size - 1) { hypot(all[it + 1].x - all[it].x, all[it + 1].y - all[it].y) / (all[it + 1].t - all[it].t) }
         var n = all.size
         while (n > 4 && v[n - 2] < .72 * median(v.copyOf(n - 2)) && median(v) > 25) n--          // already slowing in the net
         var o = all.subList(0, n)
-        if (n > 5 && o[1].t - o[0].t > 1) o = o.subList(1, n)                                      // a lone first point can be the ball coming in
+        if (n > 5 && o[1].t - o[0].t > 1 && !away) o = o.subList(1, n)                                      // a lone first point can be the ball coming in
         n = o.size
         val ts = DoubleArray(n) { (o[it].t - o[0].t) / FPS }
         val mid = W / 2.0
         val side = if (abs(full.x - mid) > 300) sign(full.x - mid) else 0.0
         val far = cam.batter
         val useNet = side != 0.0 && cam.height + (cam.horizon - full.y) / cam.lens * far < cam.roof
+        val useBack = away && side == 0.0                                                         // the back net stopped it
         val tn = doubleArrayOf((full.t - o[0].t + .5) / FPS)
         val useDepth = useNet && net != null && net.frames >= 5
-        val m = 3 * n + 2 + (if (useNet) 1 else 0) + (if (useDepth) 1 else 0) + 3
+        val m = 3 * n + 2 + (if (useNet) 1 else 0) + (if (useDepth) 1 else 0) + (if (useBack) 1 else 0) + 3
         val pos = DoubleArray(3 * n); val at = DoubleArray(3); val see = DoubleArray(3)
 
         fun miss(p: DoubleArray, r: DoubleArray) {
@@ -122,6 +126,7 @@ object Physics {
                 r[k++] = (side * at[0] - (if (side < 0) cam.netLeft else cam.netRight)) / .2
                 if (useDepth) r[k++] = (at[1] - cam.lens * BALL / net!!.width) / (.8 + 2.0 / net.frames)
             }
+            if (useBack) { fly(p, tn, at); r[k++] = (at[1] - far - BACK) / .35 }
             for (i in 3..5) r[k++] = p[i] / 25
         }
         var best: DoubleArray? = null; var cost = 0.0; var bestJ: Array<DoubleArray>? = null

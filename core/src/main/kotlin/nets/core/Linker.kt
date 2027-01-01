@@ -6,7 +6,8 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** The best chain of spots that flies like a ball. Frame numbers count so that the hit is at 17.6. */
-class Track(val frames: IntArray, val spots: List<Spot>, val score: Double, val finished: Boolean)
+class Track(val frames: IntArray, val spots: List<Spot>, val score: Double, val finished: Boolean,
+            /** Went behind the batter, towards the back net. */ val away: Boolean = false)
 
 /** Joins spots from separate frames into one flight. */
 object Linker {
@@ -39,6 +40,62 @@ object Linker {
         val off = DoubleArray(n) { hypot(guess(at, x, n, 2, at[it]) - x[it], guess(at, y, n, 2, at[it]) - y[it]) }
         val r = 4 * median(off) / step
         return 1 / (1 + r * r)
+    }
+
+    /**
+     * A ball knocked behind the batter. The back net is so close that it only moves a little on screen, so [link] passes it over.
+     * It has to set off at the sound, move steadily without growing, and turn from the way it was coming in: a miss just carries on.
+     * It often goes out of sight behind the batter first, so it may also start later if the speed across the gap matches.
+     */
+    fun behind(spots: Array<List<Spot>?>, last: Int, camera: Camera): Track? {
+        val end = min(last, 45); var best: Track? = null
+        fun ball(s: Spot) = s.area in 50.0..420.0 && s.minor in 8.0..18.0 && s.major < 2.2 * s.minor
+        for (k in 16..29) for (a in spots[k].orEmpty()) {
+            if (!ball(a) || !camera.nearBat(a.x, a.y)) continue
+            for (b in spots.getOrNull(k + 1).orEmpty()) {
+                val first = hypot(b.x - a.x, b.y - a.y)
+                if (k + 1 > end || !ball(b) || first < 4 || first > 40) continue
+                val t = arrayListOf(k, k + 1); val q = arrayListOf(a, b); var stopped = false; var miss = 0; var m = k + 2
+                while (m <= end && miss < 3 && q.size < 16) {
+                    val l = spots[m]
+                    if (l == null) { m++; continue }
+                    val n = q.size; val i = max(0, n - 4); val g = (t[n - 1] - t[i]).toDouble()
+                    val vx = (q[n - 1].x - q[i].x) / g; val vy = (q[n - 1].y - q[i].y) / g; val v = hypot(vx, vy); val d = m - t[n - 1]
+                    val s = l.filter(::ball).minByOrNull { hypot(it.x - q[n - 1].x - vx * d, it.y - q[n - 1].y - vy * d) }
+                    if (s != null && hypot(s.x - q[n - 1].x - vx * d, s.y - q[n - 1].y - vy * d) < 2.5 + .25 * v * d) { t += m; q += s; miss = 0 }
+                    else if (s != null && hypot(s.x - q[n - 1].x, s.y - q[n - 1].y) < .55 * v * d + 1.5) { stopped = true; break }     // the net has it
+                    else miss++
+                    m++
+                }
+                val n = q.size
+                if (n < 5) continue
+                val len = hypot(q[n - 1].x - a.x, q[n - 1].y - a.y); val h = min(n - 1, 5); val each = hypot(q[h].x - a.x, q[h].y - a.y) / (t[h] - k)
+                var along = 0.0
+                for (i in 1 until n) along += hypot(q[i].x - q[i - 1].x, q[i].y - q[i - 1].y)
+                if (len < 40 || each < 4 || len / along < .94 || steady(t.toIntArray(), q, along / (t[n - 1] - k)) < .5) continue
+                if (median(DoubleArray(3) { q[n - 1 - it].area }) > 1.05 * median(DoubleArray(3) { q[it].area })) continue           // growing: it's coming this way
+                // where it was going before: follow it back from the first point
+                val ox = (q[2].x - a.x) / (t[2] - k); val oy = (q[2].y - a.y) / (t[2] - k); val o = hypot(ox, oy)
+                val back = ArrayList<Pair<Int, Spot>>(); var l = a; var lt = k
+                if (k > 20) {
+                    // last sight of it before it went behind the batter
+                    for (p in min(k - 2, 20) downTo 15) { val s = spots[p]?.filter { ball(it) && camera.nearBat(it.x, it.y) && hypot((a.x - it.x) / (k - p) - ox, (a.y - it.y) / (k - p) - oy) < 1.5 + .25 * o }
+                        ?.minByOrNull { hypot((a.x - it.x) / (k - p) - ox, (a.y - it.y) / (k - p) - oy) } ?: continue
+                        back += p to s; l = s; lt = p; break }
+                    if (back.isEmpty()) continue
+                }
+                for (p in lt - 1 downTo 13) { val s = spots[p]?.filter(::ball)?.minByOrNull { hypot(it.x - l.x, it.y - l.y) } ?: continue
+                    if (hypot(s.x - l.x, s.y - l.y) > 30.0 * (lt - p)) continue; back += p to s; l = s; lt = p }
+                if (back.size < 2) continue
+                val f = back[back.size - 1]; val e = back[0]; val g = (e.first - f.first).toDouble()
+                val ix = (e.second.x - f.second.x) / g; val iy = (e.second.y - f.second.y) / g
+                if (hypot(ox - ix, oy - iy) < 3 + .3 * max(hypot(ix, iy), o)) continue
+                if (k > 20) { t.add(0, back[0].first); q.add(0, back[0].second) }
+                val score = .5 * n + len / 60
+                if (best == null || score > best!!.score) best = Track(t.toIntArray(), q.toList(), score, stopped || miss >= 3 || n >= 16 || last > end, true)
+            }
+        }
+        return best
     }
 
     fun link(spots: Array<List<Spot>?>, last: Int, camera: Camera): Track? {
