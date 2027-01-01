@@ -2,15 +2,24 @@
 
 Android app for Firasat. One fixed phone behind the bowler films a net session. For each shot it tracks the ball, estimates where it would have gone on an open ground, and calls the runs against a set field. Tennis-ball cricket; the test reel is a left-handed batter. It does not need to be perfect. The aim is live results on his Pixel 11 Pro; he also has a spare Pixel 6a for testing.
 
-README.md covers how to run things and what each module is. This file covers where the work stands (30 December 2026).
+README.md covers how to run things and what each module is. This file covers where the work stands (31 December 2026).
 
 ## State
 - `core` (Kotlin) finds all 36 shots in the test reel with no extras. Computer timing: about 0.4 s from hit to answer, about 0.9 s at worst.
 - `:desktop:selfTest` passes: 36 flight fits and 400 random shots match the Python version.
-- The Android app builds on his laptop with no code changes (JDK 17, `gradlew.bat :app:assembleFast`) and runs on the Pixel 6a (Android 17). It plays saved video only; there is no live camera yet. Not tried on the Pixel 11 Pro.
+- The Android app builds on his laptop with no code changes (JDK 17, `gradlew.bat :app:assembleFast`) and runs on the Pixel 6a (Android 17). Live scoring from the camera is the main button since 0.7. Not tried on the Pixel 11 Pro.
 - Pixel 6a, full reel, two runs on 30 December: 36 shots, 0 extra. Hit to answer 0.39 s typical, 0.89 s longest. Work per frame 8.7 ms typical, busy 56%, most it fell behind 0.42 s. No overheating, but each run was under 2 minutes.
 - Pixel 6a, short clip, two runs: 3 shots, 0.44 to 0.50 s typical, 0.80 s longest.
 - On the standard field the 6a gave the same run calls and directions as the desktop checker on all 36 shots.
+- Version 0.7 (31 December) scores live from the camera (`LiveSource.kt`, `Recorder.kt`), with saved video as the second choice. It keeps a short clip of each live shot, can say the calls aloud and can keep the whole session in Movies/BatSim. 30-second live runs on the 6a in a dark room only: nobody has batted in front of it. Replays of live shots, spoken calls and the match between camera and sound are untested, and so are long sessions. Test with `--es live 30`.
+- Live setup also sets the light (`expose` and `balance` in `LiveSource.kt`): fastest shutter the light allows, measured around the batter, colours held from Start. Only seen in a dark room, where it went to its limit. Bright sun is untested.
+- Session of 31 December: 12 clips (`D:\nets\shot-predictor\dec31`), two batters, one right- and one left-handed. They are 30 frames a second, most likely from Pixel Video Boost. 80 balls judged by eye (`truth.txt`); `truth_first.txt` is the 68 judged before the app ran, the other 12 were added after its output showed they had been missed. 58 hits, 10 misses, 12 can't be sure.
+- On those clips: hits found 20 before, 50 after; made-up shots 13 before, 2 after; misses scored 1 of 10 both times. Right side on 38 of 47. On the 22 December right-hander set hits went 48 to 51 of 55 with misses scored still 2 of 33, and the reel's 36 answers are identical. The rules were adjusted on these same clips, so expect worse on new ones.
+- Final 0.7 build on the Pixel 6a: full reel 36 shots, 0.39 s typical, 0.80 s longest, busy 58%. Two of the 31 December clips (build just before the last small change): all 11 hits the laptop found there, 0.42 and 0.54 s typical, but the direction can differ a lot: one went behind the keeper on the phone and to the off side on the laptop. Live in a dark room: 0 dropped and 2 missing pictures in 30 s.
+- What was wrong: `Predictor` threw away sounds heard while a picture was missing, which is half of them at 30 fps, and `Linker` counted missing pictures as lost balls.
+- What decides now if the engine runs: a ball seen being bowled (`Bowled`), then a sound 28 to 53 frames later. Quieter sounds count from 34 frames. Without a bowled ball the path has to score 3.6 or more. A new ball ends the 3-second rest.
+- `dec31/run.py out.txt` runs the clips and compares (about 130 s). Pass `--rate 30` to the desktop checker for 30 fps video, or it behaves unlike the phone.
+- On-phone model: not built. Spotting the delivery works by rule. The gap is hit, edge or miss when the sound is quiet, and very fast balls. About 170 balls have been judged by eye, which is too few. Live mode only keeps clips of balls it scored, so misses aren't collected yet. Wides aren't called; the path of the bowled ball may be enough for that.
 - Version 0.2 of the app opens with a welcome page, asks for the batter's hand and height, and has a camera check (`CameraCheck.kt`) and a gate for videos with no batter in the right place (`VideoCheck` in `People.kt`). Pose detection is Google ML Kit, on the phone. There is no login: it would need a server.
 - Version 0.5 (30 December) renames the app from Net Shot to BatSim (CricSim was taken on both stores), works out the batter's hand and animates field changes. The app ID (`com.mfirasat.netshot`), the settings file name and the laptop folder still say netshot. Changing the ID makes phones treat it as a new app without the saved sessions, and it can't change once the app is on the Play Store.
 - Version 0.4 (30 December) adds position names, fielding rules, ready-made fields and spoken moves on the field page.
@@ -37,7 +46,7 @@ README.md covers how to run things and what each module is. This file covers whe
 1. Run both clips on the Pixel 11 Pro (`run_on_phone.bat`, then `run_on_phone.bat full`) and record the timing.
 2. Test on a full uncut net session (misses, edges, dead time). None is available yet. Count missed shots, false alarms and wrong paths.
 3. Only then decide on a trained ball finder. `BallFinder` in `core/.../Finder.kt` is the slot for it. The only labels so far come from the rules themselves, so training now would mostly copy them.
-4. Live camera at 60 fps, with a setup screen using known points on the net.
+4. Try live scoring at the nets, in daylight.
 
 ## Things to know
 - The rules were tuned on the same 36 shots they are tested on. Expect worse on new footage.

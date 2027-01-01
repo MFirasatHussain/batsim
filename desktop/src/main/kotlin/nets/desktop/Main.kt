@@ -15,6 +15,7 @@ import kotlin.math.max
  *   desktop <video> --reel <reel_setup.csv> [--check <expected.csv>]
  * --mirror flips the picture and treats the batter as right-handed; the answers should stay the same.
  * --part 288-576 runs only those frames, so a long video can be split between several copies.
+ * --rate 30 reads a 30 fps video the way the phone does, with every second picture missing.
  * --right means the batter really is right-handed (no flipping).
  * Needs ffmpeg. Prints one line per shot; --check compares with the Python version.
  */
@@ -32,6 +33,7 @@ fun main(args: Array<String>) {
     val jump = "--seek" in args && from > 0
     val seek = if (jump) arrayOf("-ss", "%.6f".format(Locale.US, from / 60.0)) else emptyArray()
     val skip = if (jump) 0 else from
+    val half = opt("--rate") == "30"                                                        // every second picture never comes, as the phone sees a 30 fps video
     /** ffmpeg sends the raw data over a local socket: Windows pipes are many times slower. */
     fun read(vararg a: String): DataInputStream {
         val door = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
@@ -40,27 +42,28 @@ fun main(args: Array<String>) {
         while (true) try { return DataInputStream(BufferedInputStream(door.accept().also { door.close() }.getInputStream(), 1 shl 20)) }
         catch (e: java.net.SocketTimeoutException) { check(p.isAlive) { "ffmpeg could not read $video" } }
     }
-    val vid = read("-an", "-vf", "fps=60,trim=start_frame=$skip,setpts=PTS-STARTPTS" + if (mirror) ",hflip" else "", "-pix_fmt", "yuv420p", "-f", "rawvideo")
+    val vid = read("-an", "-vf", (if (half) "fps=30" else "fps=60") + ",trim=start_frame=$skip,setpts=PTS-STARTPTS" + if (mirror) ",hflip" else "", "-pix_fmt", "yuv420p", "-f", "rawvideo")
     val snd = read("-vn", "-af", "aresample=48000,atrim=start_sample=${skip * 800L},asetpts=PTS-STARTPTS", "-ac", "1", "-ar", "48000", "-f", "s16le")
     val pool = FramePool(); val raw = ByteArray(HOP * 2); val sound = FloatArray(HOP)
     val shots = ArrayList<Pair<Shot, Prediction>>(); val took = ArrayList<Double>()
-    if ("--points" in args) pre.watch { println("     bowled from $from: $it") }
+    if ("--points" in args) pre.watch { println("     [$from] $it") }
     var n = 0
     val spots = opt("--spots")?.let { File(it).printWriter() }      // everything that could be the ball, frame by frame, for working out rules
     val watch = RuleFinder(); val stills = ArrayDeque<ByteArray>(); var ready: Any? = null; var since = 0
     while (n + from < part[1]) {
+        val blank = half && n % 2 == 1
         val f = pool.take()
-        try { vid.readFully(f.y); vid.readFully(f.u); vid.readFully(f.v) } catch (e: EOFException) { break }
+        if (!blank) try { vid.readFully(f.y); vid.readFully(f.u); vid.readFully(f.v) } catch (e: EOFException) { break }
         raw.fill(0)
         var got = 0
         while (got < raw.size) { val r = snd.read(raw, got, raw.size - got); if (r < 0) break; got += r }
         for (i in sound.indices) sound[i] = ((raw[2 * i].toInt() and 255) or (raw[2 * i + 1].toInt() shl 8)) / 32768f
         joins[n + from]?.let { pre.reset(n); pre.camera = turned(it); stills.clear(); ready = null; since = n }
         val t0 = System.nanoTime()
-        val s = pre.push(f, sound)
+        val s = pre.push(if (blank) { f.release(); null } else f, sound)
         val p = s?.let { Ground.play(it.flight, Field.standard, pre.camera.leftHanded) }
         took += (System.nanoTime() - t0) / 1e9
-        if (spots != null) {
+        if (spots != null && !blank) {
             if ((n - since) % 6 == 0) {
                 stills.addLast(f.half.copyOf()); if (stills.size > 9) stills.removeFirst()
                 if (stills.size >= 5) ready = watch.prepare(middle(stills))

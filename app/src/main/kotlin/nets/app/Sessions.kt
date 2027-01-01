@@ -18,6 +18,7 @@ class Dot(val at: Double, val x: Double, val y: Double)
 class SavedShot(
     val hit: Double, val runs: Int?, val fielder: String?, val speed: Double, val angle: Double, val lift: Double, val region: String,
     val landX: Double, val landY: Double, val endX: Double, val endY: Double, val spread: Double, val agree: Double, val track: List<Dot>,
+    /** Live shots have a short video each; the times above are then seconds into that. */ val clip: String? = null,
 ) {
     val bounce get() = hypot(landX, landY)
     val call get() = call(runs, fielder)
@@ -29,7 +30,7 @@ class SavedShot(
 
     fun json() = JSONObject().put("hit", hit).put("runs", runs ?: -1).put("fielder", fielder ?: "").put("speed", speed).put("angle", angle).put("lift", lift)
         .put("region", region).put("landX", landX).put("landY", landY).put("endX", endX).put("endY", endY).put("spread", spread).put("agree", agree)
-        .put("track", JSONArray().also { a -> track.forEach { a.put(JSONArray().put(it.at).put(it.x).put(it.y)) } })
+        .put("clip", clip ?: "").put("track", JSONArray().also { a -> track.forEach { a.put(JSONArray().put(it.at).put(it.x).put(it.y)) } })
 
     companion object {
         const val FEW = 4
@@ -43,15 +44,17 @@ class SavedShot(
 
         fun of(a: Answer): SavedShot {
             val p = a.result; val o = p.outcome; val t0 = a.shot.track.first().t
-            return SavedShot(a.shot.hitFrame / FPS, o.runs, o.fielder?.name, p.speedKmh, p.angle, p.lift, p.region, p.landX, p.landY, o.x, o.y, p.spread, p.agree,
-                a.shot.track.map { Dot((a.shot.firstFrame + it.t - t0) / FPS, it.x, it.y) })
+            val c = a.clip?.takeIf { it.startNs != 0L }
+            val shift = if (c == null) 0.0 else (a.hitNs - c.startNs) / 1e9 - a.shot.hitFrame / FPS
+            return SavedShot(a.shot.hitFrame / FPS + shift, o.runs, o.fielder?.name, p.speedKmh, p.angle, p.lift, p.region, p.landX, p.landY, o.x, o.y, p.spread, p.agree,
+                a.shot.track.map { Dot((a.shot.firstFrame + it.t - t0) / FPS + shift, it.x, it.y) }, c?.file?.path)
         }
 
         fun of(j: JSONObject): SavedShot {
             val t = j.getJSONArray("track")
             return SavedShot(j.getDouble("hit"), j.getInt("runs").takeIf { it >= 0 }, j.getString("fielder").ifEmpty { null }, j.getDouble("speed"), j.getDouble("angle"), j.getDouble("lift"),
                 j.getString("region"), j.getDouble("landX"), j.getDouble("landY"), j.getDouble("endX"), j.getDouble("endY"), j.getDouble("spread"), j.getDouble("agree"),
-                List(t.length()) { i -> t.getJSONArray(i).let { Dot(it.getDouble(0), it.getDouble(1), it.getDouble(2)) } })
+                List(t.length()) { i -> t.getJSONArray(i).let { Dot(it.getDouble(0), it.getDouble(1), it.getDouble(2)) } }, j.optString("clip").ifEmpty { null })
         }
     }
 }
@@ -94,5 +97,9 @@ class Sessions(context: Context) {
         } catch (e: Exception) { Log.e("BatSim", "session ${f.name}", e); null }
     }.sortedByDescending { it.id }
 
-    fun delete(s: Session) { File(dir, "${s.id}.json").delete() }
+    /** Live clips are the app's own, so they go too. Videos picked from the phone are left alone. */
+    fun delete(s: Session) {
+        File(dir, "${s.id}.json").delete()
+        s.shots.mapNotNull { it.clip }.map(::File).forEach { it.delete(); it.parentFile?.delete() }
+    }
 }

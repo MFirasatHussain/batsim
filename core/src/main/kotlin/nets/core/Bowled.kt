@@ -94,6 +94,12 @@ internal class Bowled {
     companion object {
         /** A hit comes 33 to 48 frames after the ball is bowled in the videos seen so far; other noises 57 or later. */
         const val LATE = 53
+        /** Any sooner and the ball can't have got there: it's the bowler's feet, or the batter tapping the bat. */
+        const val EARLY = 28
+        /** A quiet knock sooner than this is the ball bouncing. */
+        const val BOUNCE = 34
+        /** After this long, a sound has nothing to do with that ball any more. */
+        const val OLD = 240
         private const val SLACK = 3
         private const val LENS = 1333.0
     }

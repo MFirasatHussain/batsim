@@ -21,10 +21,11 @@ class Timing {
  * Not thread-safe: always call it from the same thread.
  */
 class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camera, private val rest: Int = 180) {
-    private class Job(val hit: Double, val offset: Int, val ready: Any, val background: List<Frame>) {
+    private class Job(val hit: Double, val offset: Int, val ready: Any, val background: List<Frame>, val loud: Double, val soft: Boolean, val seenBowled: Boolean) {
         val spots = arrayOfNulls<List<Spot>>(80)
         val patches = HashMap<Spot, Ruler.Patch>()
         val sizes = HashMap<Spot, Size?>()
+        var tried = 22
     }
 
     val timing = Timing()
@@ -32,16 +33,19 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
     /** Sounds ignored because the ball had already gone past the batter, or had not been bowled yet. */
     var ignored = 0; private set
     internal val bowled = Bowled()
-    fun watch(f: (String) -> Unit) { bowled.log = f }
+    fun watch(f: (String) -> Unit) { bowled.log = { f("bowled $it") }; log = f }
     private val ear = Ear()
     private val ruler = Ruler()
     private var n = -1
     private val recent = ArrayDeque<Pair<Int, Frame>>()       // last 10 frames
     private val still = ArrayDeque<Pair<Int, Frame>>()        // every 6th frame, last 10 of them
     private val jobs = ArrayList<Job>()
+    private val heard = ArrayList<Ear.Crack>()                // sounds from moments with no picture, waiting for the next one
+    private var log: ((String) -> Unit)? = null
     private var small: IntArray? = null
     private var since = 0
     private var until = -1
+    private var answered = -1.0
 
     /** Forget everything seen so far. Also happens by itself if the phone gets knocked. */
     fun reset(at: Int = n + 1) {
@@ -51,14 +55,18 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
         small = null; since = at; until = -1
     }
 
+    /** True if another ball has been bowled since the last answer, so the wait is over. */
+    private fun fresh(frame: Double) = bowled.since(frame)?.let { frame - it > answered } ?: false
+
     private fun drop(j: Job) = j.background.forEach { it.release() }
 
     /** Pass null for [frame] if the camera skipped one. The frame is released when it is no longer needed. */
     fun push(frame: Frame?, sound: FloatArray): Shot? {
         n++
         val t0 = System.nanoTime()
-        val cracks = ear.push(sound)
+        heard += ear.push(sound)
         if (frame == null) return null
+        val cracks = heard.toList(); heard.clear()
         frame.makeHalf()
         val s = thumb(frame.half)
         val old = small
@@ -67,19 +75,29 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
         bowled.push(n, frame.half)
         recent.addLast(n to frame)
         if (recent.size > 10) recent.removeFirst().second.release()
-        if (n % 6 == 0) { still.addLast(n to frame.keep()); if (still.size > 10) still.removeFirst().second.release() }
+        if (still.isEmpty() || still.last().first / 6 != n / 6) { still.addLast(n to frame.keep()); if (still.size > 10) still.removeFirst().second.release() }
 
         for (c in cracks) {
-            if (n - since < 45 || n < until) continue
-            this.cracks++
-            if ((bowled.since(c.frame) ?: 0.0) > Bowled.LATE) { ignored++; continue }
+            log?.invoke("crack %.1f loud %.0f rise %.0f since bowled %s%s".format(c.frame, c.loud, c.rise, bowled.since(c.frame)?.toInt(), if (n < until) " resting" else ""))
+            if (n - since < 45) continue
+            val ago = bowled.since(c.frame)?.takeIf { it <= Bowled.OLD }
+            val due = ago != null && ago > Bowled.EARLY && ago <= Bowled.LATE
+            if (c.soft) {
+                // a quiet knock only matters while the ball is at the bat, and only the loudest one
+                if (!due || ago!! < Bowled.BOUNCE || n < until && !fresh(c.frame) || jobs.any { !it.soft || it.loud > c.loud - 3 }) continue
+            } else {
+                if (n < until && !(due && fresh(c.frame))) continue
+                this.cracks++
+                if (ago != null && !due || ago == null && jobs.size >= 2) { ignored++; continue }
+            }
+            if (due) { jobs.filter { it.soft }.forEach(::drop); jobs.removeAll { it.soft } }
             val b = still.filter { it.first < c.frame - 3 }.takeLast(9).map { it.second }.toMutableList()
             if (b.size < 5) continue
             while (b.size < 9) b += b.take(9 - b.size)
             b.forEach { it.keep() }
             val bg = ByteArray(HW * HH * 3)
             median9(Array(9) { b[it].half }, bg)
-            val j = Job(c.frame, floor(17.6 - c.frame + .5).toInt(), finder.prepare(bg), b)
+            val j = Job(c.frame, floor(17.6 - c.frame + .5).toInt(), finder.prepare(bg), b, c.loud, c.soft, ago != null)
             jobs += j
             for ((m, f) in recent) if (m != n) look(j, m, f)
         }
@@ -90,12 +108,15 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
             look(j, n, frame)
             if (bowled.after(j.hit)) { ignored++; drop(j); it.remove(); continue }
             val k = n + j.offset
-            if ((k >= 24 && k % 2 == 0) || k >= 60) {
+            // a louder knock may still come, so a quiet one waits until the ball must have gone past
+            if (j.soft && k < 60 && (bowled.since(n.toDouble()) ?: 99.0) <= Bowled.LATE) continue
+            if ((k >= 24 && k - j.tried >= 2) || k >= 60) {
+                j.tried = k
                 out = finish(j, k)
                 if (out != null || k >= 60) { drop(j); it.remove() }
             }
         }
-        if (out != null) { jobs.forEach(::drop); jobs.clear(); until = n + rest }     // nobody bowls again within 3 seconds
+        if (out != null) { jobs.forEach(::drop); jobs.clear(); until = n + rest; answered = out.hitFrame }     // nobody bowls again within 3 seconds
         timing.frame += ms(t0)
         return out
     }
@@ -139,6 +160,7 @@ class Predictor(private val finder: BallFinder = RuleFinder(), var camera: Camer
     private fun finish(j: Job, k: Int): Shot? {
         val b = Linker.link(j.spots, k, camera) ?: return null
         if (!b.finished && k < 60) return null
+        if (!j.seenBowled && b.score < 3.6) return null              // nobody seen bowling, so it has to look very much like a shot
         if (b.score < 5 && k < 36) return null                       // not sure yet: look a little longer
         val e = b.spots.size - 1; val t = b.frames
         val vx = (b.spots[e].x - b.spots[e - 2].x) / (t[e] - t[e - 2]); val vy = (b.spots[e].y - b.spots[e - 2].y) / (t[e] - t[e - 2])

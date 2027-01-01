@@ -17,9 +17,9 @@ const val BOTTOM = 1650
 const val HW = W / 2
 const val HH = (BOTTOM - TOP) / 2
 
-/** How the camera packed colour. Phones and most videos use BT.709 at HD sizes. */
-enum class Matrix(val rv: Int, val gu: Int, val gv: Int, val bu: Int) {
-    BT709(1836, 218, 546, 2163), BT601(1634, 401, 832, 2066), BT2020(1719, 192, 666, 2193)
+/** How the camera packed colour. Phones and most videos use BT.709 at HD sizes. A live camera hands over JPEG-style colour, where black is 0 instead of 16. */
+enum class Matrix(val rv: Int, val gu: Int, val gv: Int, val bu: Int, internal val gain: Int = 298, internal val black: Int = 16) {
+    BT709(1836, 218, 546, 2163), BT601(1634, 401, 832, 2066), BT2020(1719, 192, 666, 2193), JPEG(1436, 352, 731, 1815, 256, 0), FULL709(1613, 192, 479, 1900, 256, 0)
 }
 
 /**
@@ -41,7 +41,7 @@ class Frame internal constructor(private val pool: FramePool?) {
 
     /** Colour is already stored at half size, so the half-scale copy only needs brightness averaged in fours. */
     fun makeHalf() {
-        val m = matrix
+        val m = matrix; val gain = m.gain; val black = 4 * m.black
         var o = 0
         for (r in 0 until HH) {
             val y0 = (TOP + 2 * r) * W
@@ -49,7 +49,7 @@ class Frame internal constructor(private val pool: FramePool?) {
             for (x in 0 until HW) {
                 val a = y0 + 2 * x
                 val sum = (y[a].toInt() and 255) + (y[a + 1].toInt() and 255) + (y[a + W].toInt() and 255) + (y[a + W + 1].toInt() and 255)
-                val l = 298 * (sum - 64)                       // 4 pixels x 1.164 x 256
+                val l = gain * (sum - black)                   // 4 pixels x 1.164 x 256
                 val cu = (u[c0 + x].toInt() and 255) - 128
                 val cv = (v[c0 + x].toInt() and 255) - 128
                 half[o++] = clamp((l + m.rv * cv + 512) shr 10)
@@ -62,7 +62,7 @@ class Frame internal constructor(private val pool: FramePool?) {
     /** Full-size colour of one pixel, packed as 0xRRGGBB. */
     fun rgb(x: Int, yy: Int): Int {
         val m = matrix
-        val l = 1192 * ((y[yy * W + x].toInt() and 255) - 16)
+        val l = (if (m.gain == 298) 1192 else 4 * m.gain) * ((y[yy * W + x].toInt() and 255) - m.black)
         val c = (yy shr 1) * HW + (x shr 1)
         val cu = (u[c].toInt() and 255) - 128
         val cv = (v[c].toInt() and 255) - 128

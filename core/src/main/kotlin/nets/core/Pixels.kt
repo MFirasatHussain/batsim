@@ -10,10 +10,13 @@ internal fun yellow(r: Int, g: Int, b: Int) = 2 * g - 2 * b - r + min(g, r)
 
 /** Middle value of nine pictures, byte by byte. */
 internal fun median9(a: Array<ByteArray>, out: ByteArray) {
-    val p = IntArray(9)
-    for (i in out.indices) {
-        for (k in 0 until 9) p[k] = a[k][i].toInt() and 255
-        out[i] = median9(p).toByte()
+    // the one slow step in the whole thing, so it's shared between four cores
+    java.util.stream.IntStream.range(0, 4).parallel().forEach { c ->
+        val p = IntArray(9)
+        for (i in (out.size.toLong() * c / 4).toInt() until (out.size.toLong() * (c + 1) / 4).toInt()) {
+            for (k in 0 until 9) p[k] = a[k][i].toInt() and 255
+            out[i] = median9(p).toByte()
+        }
     }
 }
 

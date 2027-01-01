@@ -34,7 +34,7 @@ class VideoSource(context: Context, uri: Uri) : AutoCloseable {
     /** Time of the first picture, so the sound can be lined up with it. */
     val startUs get() = first
 
-    private var plane = arrayOf(ByteArray(0), ByteArray(0), ByteArray(0))
+    private lateinit var upright: Upright
 
     init {
         extractor.setDataSource(context, uri, null)
@@ -53,6 +53,7 @@ class VideoSource(context: Context, uri: Uri) : AutoCloseable {
         codec.configure(f, null, null, 0)
         codec.start()
         setMatrix(f)
+        upright = Upright(turn)
     }
 
     private fun setMatrix(f: MediaFormat) {
@@ -60,7 +61,7 @@ class VideoSource(context: Context, uri: Uri) : AutoCloseable {
         matrix = when (f.getInteger(MediaFormat.KEY_COLOR_STANDARD)) {
             MediaFormat.COLOR_STANDARD_BT601_PAL, MediaFormat.COLOR_STANDARD_BT601_NTSC -> Matrix.BT601
             MediaFormat.COLOR_STANDARD_BT2020 -> Matrix.BT2020
-            else -> Matrix.BT709
+            else -> if (f.containsKey(MediaFormat.KEY_COLOR_RANGE) && f.getInteger(MediaFormat.KEY_COLOR_RANGE) == MediaFormat.COLOR_RANGE_FULL) Matrix.FULL709 else Matrix.BT709
         }
     }
 
@@ -82,7 +83,7 @@ class VideoSource(context: Context, uri: Uri) : AutoCloseable {
             if (info.size == 0) { codec.releaseOutputBuffer(o, false); continue }
             val image = codec.getOutputImage(o)
             if (image == null) { codec.releaseOutputBuffer(o, false); throw BadVideo("This phone can't hand over pictures from that kind of video.") }
-            copy(image, out)
+            out.matrix = matrix; upright.copy(image, out)
             image.close()
             val t = info.presentationTimeUs
             codec.releaseOutputBuffer(o, false)
@@ -92,8 +93,17 @@ class VideoSource(context: Context, uri: Uri) : AutoCloseable {
         return null
     }
 
-    private fun copy(image: Image, out: Frame) {
-        out.matrix = matrix
+    override fun close() {
+        try { codec.stop() } catch (_: IllegalStateException) { }
+        codec.release(); extractor.release()
+    }
+}
+
+/** Copies camera or video pictures into a [Frame], turned upright by [turn] degrees. */
+class Upright(private val turn: Int) {
+    private var plane = arrayOf(ByteArray(0), ByteArray(0), ByteArray(0))
+
+    fun copy(image: Image, out: Frame) {
         val c = image.cropRect
         // 10-bit video keeps the part we need in the second byte of each pair
         val high = if (image.format == ImageFormat.YCBCR_P010) 1 else 0
@@ -128,7 +138,11 @@ class VideoSource(context: Context, uri: Uri) : AutoCloseable {
             else -> Triple(base, px, row)
         }
         if (scale == 1) {
-            for (y in 0 until h) { var i = start + y * down; val o = y * w; for (x in 0 until w) { out[o + x] = a[i]; i += right } }
+            // in small squares, because walking a whole column of a big picture keeps missing the phone's fast memory
+            for (y0 in 0 until h step 32) for (x0 in 0 until w step 32) {
+                val x1 = minOf(w, x0 + 32)
+                for (y in y0 until minOf(h, y0 + 32)) { var i = start + y * down + x0 * right; val o = y * w; for (x in x0 until x1) { out[o + x] = a[i]; i += right } }
+            }
         } else {
             val area = scale * scale
             for (y in 0 until h) for (x in 0 until w) {
@@ -137,10 +151,5 @@ class VideoSource(context: Context, uri: Uri) : AutoCloseable {
                 out[y * w + x] = (s / area).toByte()
             }
         }
-    }
-
-    override fun close() {
-        try { codec.stop() } catch (_: IllegalStateException) { }
-        codec.release(); extractor.release()
     }
 }

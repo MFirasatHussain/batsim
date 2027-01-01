@@ -3,12 +3,17 @@ package nets.app
 import android.Manifest
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.text.InputFilter
 import android.text.InputType
 import android.util.Log
@@ -30,10 +35,14 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
+import com.google.mlkit.vision.common.InputImage
 import nets.core.*
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity(), Runner.Listener {
     private lateinit var root: LinearLayout
@@ -62,6 +71,10 @@ class MainActivity : ComponentActivity(), Runner.Listener {
     private var listenNow: (() -> Unit)? = null
     private val sessions by lazy { Sessions(this) }
     private var askingCamera = false
+    private var live: LiveSource? = null
+    private var caller: TextToSpeech? = null
+    private var keepLive = false
+    private var film: Pair<Uri, ParcelFileDescriptor>? = null
     private var wasPlaying = false
     private var back: (() -> Unit)? = null
     /** The test reel's batter is left-handed, whoever the app is set up for. */
@@ -84,17 +97,23 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         home(null)
         if (intent.hasExtra("trial")) { trial = true; field = Field.standard; fielders() }
         // used by the phone and emulator tests: runs a clip from the app's own folder without any tapping, always on the standard field
+        // and this scores the live camera for that many seconds
+        intent.getStringExtra("live")?.let { t -> auto = true; testLeft = intent.getStringExtra("hand") != "right"; field = Field.standard; name = "live"; live(t.toInt()) }
         intent.getStringExtra("clip")?.let { c -> auto = true; testLeft = intent.getStringExtra("hand") != "right"; field = Field.standard; open(Uri.fromFile(File(getExternalFilesDir(null), c)), c) }
     }
 
-    override fun onDestroy() { runner?.cancel(); check?.stop(); replay?.stop(); voice?.stop(); super.onDestroy() }
+    override fun onDestroy() { runner?.cancel(); closeLive(); caller?.shutdown(); check?.stop(); replay?.stop(); voice?.stop(); super.onDestroy() }
 
-    override fun onPause() { super.onPause(); wasPlaying = replay?.playing == true; replay?.play(false); voice?.cut() }
+    override fun onPause() { super.onPause(); wasPlaying = replay?.playing == true; replay?.play(false); voice?.cut()
+        // Android takes the camera away from apps that aren't on screen
+        if (live != null) { if (runner != null) quit() else home(null) }
+    }
 
     // ---------- screens ----------
     /** Clears the screen for the next one. [back] is where the phone's back button goes; null leaves the app. */
     private fun page(back: (() -> Unit)?): LinearLayout {
         check?.stop(); check = null; askingCamera = false
+        if (!keepLive) closeLive()
         replay?.stop(); replay = null
         voice?.stop(); voice = null; listenNow = null
         this.back = back
@@ -194,9 +213,10 @@ class MainActivity : ComponentActivity(), Runner.Listener {
                 })
             }, 14)
         } else s.put(look.panel().apply {
-            put(look.text("No sessions yet", 19f, bold = true)); put(look.text("Score a video you've filmed from behind the bowler and it'll show up here.", 15f, Ink.soft), 2)
+            put(look.text("No sessions yet", 19f, bold = true)); put(look.text("Stand the phone behind the bowler and score live, or pick a video you've already filmed.", 15f, Ink.soft), 2)
         }, 14)
-        s.put(look.button("Score a video", true, ::pick), 14)
+        s.put(look.button("Score live", true) { live() }, 14)
+        s.put(look.button("Score a saved video", go = ::pick), 10)
         s.put(look.row(look.icon(R.drawable.ic_camera, "Check camera", boxed = true, go = ::camera), look.icon(R.drawable.ic_field, "Set the field", boxed = true, go = { fielders() })), 12)
         if (all.size > 1) {
             s.put(look.text("Earlier", 18f, bold = true), 22)
@@ -208,7 +228,6 @@ class MainActivity : ComponentActivity(), Runner.Listener {
             show(); f.setOnClickListener { finder = (finder + 1) % Finders.all.size; show() }
             s.put(f, 12)
         }
-        s.put(look.text("Live scoring isn't in this version yet.", 14f, Ink.soft), 18)
         c.put(ScrollView(this).apply { addView(s) }, height = 0, weight = 1f)
         tabs(c, 0)
     }
@@ -247,7 +266,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
                 s.put(row, if (k == 0) 8 else 6)
             }
             if (!auto) s.put(look.button("Delete this session") { remove(e, back) }, 24)
-        } else s.put(look.text("I couldn't hear and see a clear hit in that video. It needs sound, 60 frames a second, and the ball in view.", 16f, Ink.soft), 12)
+        } else s.put(look.text("I couldn't hear and see a clear hit. It needs sound, 60 frames a second, and the ball in view.", 16f, Ink.soft), 12)
         c.put(ScrollView(this).apply { addView(s) }, 8, 0, 1f)
         val done = look.button("Done", true) { back() }
         c.put(if (e.shots.isEmpty()) done else look.row(look.button("Share") { share(e) }, done), 10)
@@ -263,7 +282,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
     }
 
     private fun remove(e: Session, back: () -> Unit) {
-        AlertDialog.Builder(this).setTitle("Delete this session?").setMessage("The scores and shot map will be gone for good. Your video stays where it is.")
+        AlertDialog.Builder(this).setTitle("Delete this session?").setMessage(if (e.uri.isEmpty()) "The scores and the short video of each shot will be gone for good." else "The scores and shot map will be gone for good. Your video stays where it is.")
             .setNegativeButton("Keep it", null).setPositiveButton("Delete") { _, _ -> sessions.delete(e); back() }.show()
     }
 
@@ -273,7 +292,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         val s = e.shots[i]
         val box = FrameLayout(this)
         val slow = look.button("Slow"); val hold = look.button("Pause")
-        val r = ReplayView(this, Uri.parse(e.uri), s) {
+        val r = ReplayView(this, s.clip?.let { Uri.fromFile(File(it)) } ?: Uri.parse(e.uri), s) {
             box.removeAllViews()
             box.addView(look.text("Can't replay this one. The video has been moved or deleted.", 16f, Ink.soft).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
             box.addView(ShotMap(this, listOf(s), e.boundary, e.leftHanded), FrameLayout.LayoutParams(dp(110), dp(110), Gravity.TOP or Gravity.END))
@@ -306,7 +325,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
     private fun conclude() {
         val shots = answers.map { SavedShot.of(it) }
         val fielders = if (field.fielders.toSet() == Field.standard.fielders.toSet()) "standard" else field.fielders.joinToString(";") { String.format(Locale.US, "%s,%.1f,%.1f", it.name, it.angle, it.distance) }
-        val e = Session(System.currentTimeMillis(), name, uri.toString(), leftHanded, batter?.name.orEmpty(), fielders, field.boundary, shots)
+        val e = Session(System.currentTimeMillis(), name, uri?.toString().orEmpty(), leftHanded, batter?.name.orEmpty(), fielders, field.boundary, shots)
         var kept = true
         if (!auto && shots.isNotEmpty()) try { sessions.save(e) } catch (x: Exception) { Log.e("BatSim", "saving", x); kept = false }
         results(e) { home(null) }
@@ -314,7 +333,10 @@ class MainActivity : ComponentActivity(), Runner.Listener {
     }
 
     /** Stopping early still keeps the shots found so far. */
-    private fun quit() { stop(); if (answers.isEmpty()) home(null) else conclude() }
+    private fun quit() {
+        if (live != null) { runner?.end(); title.text = "Saving..."; return }          // it reports back through finished()
+        stop(); if (answers.isEmpty()) home(null) else conclude()
+    }
 
     private var rules: Rules
         get() = if (trial) trialRules else Rules.entries.firstOrNull { it.name == prefs.getString("rules", null) } ?: Rules.T20
@@ -420,6 +442,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
     @Deprecated("Deprecated in Java")
     override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
         @Suppress("DEPRECATION") super.onRequestPermissionsResult(code, names, results)
+        if (code == 4) { if (canLive()) live() else askLive(!shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) && !allowed() || !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) && allowed()); return }
         if (code == 3 && results.isNotEmpty()) {
             if (results[0] == PackageManager.PERMISSION_GRANTED) listenNow?.invoke()
             else Toast.makeText(this, "Voice needs the microphone. You can allow it in the phone's Settings, under Apps.", Toast.LENGTH_LONG).show()
@@ -462,6 +485,135 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         c.put(phone, 10); c.put(person, 4); c.put(speed, 4)
         c.put(look.row(look.button("Back") { home(null) }, save), 12)
         watcher.start()
+    }
+
+    // ---------- scoring live ----------
+    private var began = 0L
+    private var stats: (() -> String)? = null
+    private var calls: Boolean
+        get() = !auto && prefs.getBoolean("calls", true)
+        set(v) = prefs.edit().putBoolean("calls", v).apply()
+
+    private fun canLive() = allowed() && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun askLive(blocked: Boolean = false) {
+        val c = page { home(null) }
+        c.put(look.text("Let BatSim see and hear the net", 30f, bold = true), 8)
+        c.put(look.text("It watches for the ball and listens for the bat. Nothing leaves this phone. It keeps a short video of each shot so you can replay it.", 17f), 10)
+        if (blocked) c.put(look.text("Access is off. In Settings, open Permissions and allow Camera and Microphone.", 17f, Ink.gold), 16)
+        c.put(View(this), height = 0, weight = 1f)
+        c.put(look.button(if (blocked) "Open Settings" else "Allow camera and microphone", true) {
+            if (blocked) startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+            else requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO), 4)
+        })
+        c.put(look.button("Not now") { home(null) }, 10)
+    }
+
+    /** Lines the camera up, then scores from it. [test] is how many seconds a test run lasts. */
+    private fun live(test: Int = 0) {
+        if (!canLive()) return askLive()
+        val who = batter ?: if (auto) Batter("", testLeft, 175) else return welcome()
+        val c = page { home(null) }
+        uri = null; name = "live"; answers.clear()
+        if (caller == null && !auto) caller = TextToSpeech(applicationContext) { }
+        c.put(look.text("Line up the camera", 26f, bold = true))
+        val says = look.text("Starting the camera", 16f, Ink.gold).apply { minLines = 2 }
+        c.put(says, 2)
+        val v = PictureView(this).apply { setup = true; feet = prefs.getFloat("live_feet", 1090f); middle = prefs.getFloat("live_middle", 540f) }
+        c.put(v, 8, 0, 1f)
+        var left = if (auto) testLeft else who.leftHanded; var chosen = false
+        val l = look.button("Left-handed"); val r = look.button("Right-handed")
+        fun show() { look.paint(l, left); look.paint(r, !left); l.isSelected = left; r.isSelected = !left }
+        l.setOnClickListener { left = true; chosen = true; show() }; r.setOnClickListener { left = false; chosen = true; show() }; show()
+        c.put(look.row(l, r), 8)
+        val loud = look.button(""); val keep = look.button("")
+        var whole = prefs.getBoolean("whole", false)
+        fun words() { loud.text = if (calls) "Say calls: on" else "Say calls: off"; keep.text = if (whole) "Full video: on" else "Full video: off" }
+        loud.setOnClickListener { calls = !calls; words() }
+        keep.setOnClickListener { whole = !whole; prefs.edit().putBoolean("whole", whole).apply(); words() }; words()
+        c.put(look.row(loud, keep), 8)
+        lateinit var source: LiveSource
+        val go = look.button("Start scoring", true) {
+            if (live !== source) return@button
+            prefs.edit().putFloat("live_feet", v.feet).putFloat("live_middle", v.middle).apply()
+            if (!auto) batter = who.copy(leftHanded = left).also { it.save(prefs) }
+            source.sink = null; source.meter(v.feet); source.hold(); began = System.currentTimeMillis()
+            if (whole || auto) startFilm(source)
+            keepLive = true
+            val feed = LiveFeed(source); stats = { "live: ${feed.missing} missing, ${feed.dropped} dropped" }
+            try { run(Camera.fromFeet(v.feet.toDouble(), v.middle.toDouble(), lens = source.lens).copy(leftHanded = left), emptyMap(), feed) } finally { keepLive = false }
+            if (test > 0) root.postDelayed({ quit() }, test * 1000L)
+        }
+        look.allow(go, false)
+        c.put(look.row(look.button("Back") { home(null) }, go), 8)
+        source = try { LiveSource(applicationContext) { m -> runOnUiThread { if (live != null) { val x = runner; if (x == null) home(m) else { Toast.makeText(this, m, Toast.LENGTH_LONG).show(); quit() } } } } }
+            catch (e: Exception) { Log.e("BatSim", "live", e); return home((e as? BadVideo)?.message ?: "Couldn't open the camera or microphone.") }
+        live = source
+        watch(source, who, v) { body, wrong, lean ->
+            look.allow(go, true)
+            if (wrong == null && body != null) { if (!v.placed) { v.feet = Ready.feet(body).toFloat(); v.invalidate() } }
+            if (lean != null && !chosen) { left = lean; show() }
+            source.meter(v.feet)
+            says.text = if (wrong == null) "Batter is in the right place. Put the upright line on the middle of the pitch. ${source.light}" else "$wrong. Or drag the flat line to their feet yourself."
+            says.setTextColor(if (wrong == null) Ink.ball else Ink.gold)
+        }
+        if (test > 0) root.postDelayed({ go.performClick() }, 4000)
+    }
+
+    /** Shows the camera and looks for the batter a few times a second, until the source's sink is changed. */
+    private fun watch(source: LiveSource, who: Batter, v: PictureView, tell: (Body?, String?, Boolean?) -> Unit) {
+        val worker = Executors.newSingleThreadExecutor(); val busy = AtomicBoolean()
+        val people = People(true); val votes = ArrayList<Double>()
+        var n = 0
+        source.sink = { f, _ ->
+            if (n++ % 3 == 0) {
+                f.makeHalf()
+                val rgb = Runner.paint(f)
+                runOnUiThread { if (live === source && v.isAttachedToWindow) v.show(rgb) }
+                if (n > 30 && busy.compareAndSet(false, true)) worker.execute {
+                    try {
+                        val seen = people.facing(InputImage.fromBitmap(Bitmap.createBitmap(rgb, HW, HH, Bitmap.Config.ARGB_8888), 0), 2.0)
+                        val body = seen?.first?.let { Body(it.nose + TOP, it.ankles + TOP, it.x) }
+                        val wrong = Ready.problem(body, who.metres, source.lens, VideoCheck.NEAR, VideoCheck.FAR)
+                        if (wrong == null && seen != null) { votes += seen.second; if (votes.size > 40) votes.removeAt(0) }
+                        val lean = if (votes.size < 2 * VideoCheck.VOTES) null else votes.average().let { if (abs(it) < VideoCheck.CLEAR) null else it > 0 }
+                        runOnUiThread { if (live === source && runner == null && v.isAttachedToWindow) tell(body, wrong, lean) }
+                        Thread.sleep(150)
+                    } catch (e: Exception) { Log.e("BatSim", "looking", e) } finally { busy.set(false) }
+                }
+            }
+            f.release()
+        }
+        v.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(x: View) {}
+            override fun onViewDetachedFromWindow(x: View) { worker.execute { people.close() }; worker.shutdown() }
+        })
+    }
+
+    /** Keeps the whole session as a normal video in Movies/BatSim, where the gallery can see it. */
+    private fun startFilm(source: LiveSource) {
+        try {
+            val u = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, "BatSim_$began.mp4"); put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/BatSim"); put(MediaStore.Video.Media.IS_PENDING, 1)
+            }) ?: throw java.io.IOException("no file")
+            val d = contentResolver.openFileDescriptor(u, "rw")!!
+            film = u to d; source.recorder.filmTo(d.fileDescriptor)
+        } catch (e: Exception) { Log.e("BatSim", "film", e); Toast.makeText(this, "Couldn't save the full video. Scoring carries on without it.", Toast.LENGTH_LONG).show() }
+    }
+
+    /** Lets go of the camera and finishes the videos. Slow, so only call it off the main thread unless the app is closing. */
+    private fun shut(l: LiveSource, f: Pair<Uri, ParcelFileDescriptor>?) {
+        l.close()
+        if (f != null) try { f.second.close(); contentResolver.update(f.first, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null) } catch (e: Exception) { Log.e("BatSim", "film", e) }
+    }
+    private fun closeLive() { val l = live ?: return; val f = film; live = null; film = null; thread { shut(l, f) } }
+
+    /** Waits for the last clips to be written, then carries on. */
+    private fun settle(then: () -> Unit) {
+        val l = live ?: return then(); val f = film
+        live = null; film = null
+        thread { shut(l, f); runOnUiThread { if (!isDestroyed) then() } }
     }
 
     // ---------- scoring a video ----------
@@ -529,7 +681,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         val c = page { home(null) }
         c.put(look.text(if (body != null) "Found the batter" else "Line up the camera", 26f, bold = true))
         c.put(look.text((if (body != null) "Check the flat line is where their feet touch the ground. " else "Drag the flat line to where the batter's feet touch the ground. ") + "Then drag the upright line to the middle of the pitch.", 15f, Ink.soft), 4)
-        if (facts.rate in 1..50) c.put(look.text("This video is ${facts.rate} frames a second. It needs 60, so expect missed shots.", 15f, Ink.out), 6)
+        if (facts.rate in 1..50) c.put(look.text("This video is ${facts.rate} frames a second. It works best at 60, so expect some missed shots. On a Pixel, turn Video Boost off and pick 60 in the camera.", 15f, Ink.out), 6)
         val v = PictureView(this).apply {
             setup = true; feet = body?.let { Ready.feet(it).toFloat() } ?: prefs.getFloat("feet", 1090f)
             middle = prefs.getFloat("middle", 480f); show(picture)
@@ -549,11 +701,11 @@ class MainActivity : ComponentActivity(), Runner.Listener {
         }), 10)
     }
 
-    private fun run(camera: Camera, joins: Map<Int, Camera>) {
+    private fun run(camera: Camera, joins: Map<Int, Camera>, feed: Feed = VideoFeed(applicationContext, uri!!)) {
         answers.clear(); report = null
         val c = page(::quit)
         picture = PictureView(this); ground = FieldView(this).apply { leftHanded = camera.leftHanded; ground = field }
-        title = look.text("Watching...", 24f, Ink.soft, true); detail = look.text("", 15f); score = look.text("", 14f, Ink.soft)
+        title = look.text("Watching...", if (feed.live) 30f else 24f, Ink.soft, true); detail = look.text("", 15f); score = look.text("", 14f, Ink.soft)
         c.put(picture, height = 0, weight = 1f)
         val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0); addView(title); addView(detail); addView(score) }
         c.put(LinearLayout(this).apply {
@@ -561,7 +713,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
             addView(ground, LinearLayout.LayoutParams(dp(168), dp(168))); addView(side, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }, 10)
         c.put(look.button("Stop", go = ::quit), 8)
-        val r = Runner(applicationContext, uri!!, camera, joins, Finders.all[finder](), { field }, this)
+        val r = Runner(feed, camera, joins, Finders.all[finder](), { field }, this)
         runner = r                                           // before starting, or its first messages would be dropped
         r.start()
     }
@@ -577,6 +729,7 @@ class MainActivity : ComponentActivity(), Runner.Listener {
 
     override fun answer(a: Answer) = ui {
         answers += a
+        live?.let { l -> a.clip = l.recorder.clip(File(filesDir, "clips/$began/${answers.size}.mp4"), a.hitNs); if (calls) caller?.speak(SavedShot.call(a.result.outcome.runs, a.result.outcome.fielder?.name), TextToSpeech.QUEUE_FLUSH, null, "call") }
         val p = a.result
         hideAt = a.shot.answeredAt + 75
         picture.track = a.shot.track; ground.result = p
@@ -586,23 +739,24 @@ class MainActivity : ComponentActivity(), Runner.Listener {
             if (a.shot.track.size <= SavedShot.FEW) "Shaky: too fast to follow well" else "%.0f%% of re-runs agree".format(Locale.US, p.agree * 100))
     }
 
-    override fun failed(message: String) = ui { runner = null; Log.i("BatSim", "FAILED $message"); if (answers.isEmpty()) home(message) else { conclude(); Toast.makeText(this, message, Toast.LENGTH_LONG).show() } }
+    override fun failed(message: String) = ui { runner = null; if (live != null && answers.isNotEmpty()) { settle { conclude(); Toast.makeText(this, message, Toast.LENGTH_LONG).show() }; return@ui };  Log.i("BatSim", "FAILED $message"); if (answers.isEmpty()) home(message) else { conclude(); Toast.makeText(this, message, Toast.LENGTH_LONG).show() } }
 
     override fun finished(r: Report) = ui {
         runner = null; report = r
         Log.i("BatSim", "DONE shots=${r.answers.size} frames=${r.frames}")
-        if (auto) File(getExternalFilesDir(null), "result.txt").writeText(log(r))
-        conclude()
+        if (live != null) settle { if (auto) File(getExternalFilesDir(null), "result.txt").writeText(log(r)); if (answers.isEmpty() && !auto) home(null) else conclude() }
+        else { if (auto) File(getExternalFilesDir(null), "result.txt").writeText(log(r)); conclude() }
     }
 
     private fun log(r: Report) = buildString {
         val waits = r.answers.map { it.delay.toFloat() }
-        appendLine("BatSim 0.6 on ${android.os.Build.MODEL}, ${Finders.all[finder]().name}, $name")
+        appendLine("BatSim 0.7 on ${android.os.Build.MODEL}, ${Finders.all[finder]().name}, $name")
         appendLine(String.format(Locale.US, "hit to answer: middle %.2f s, longest %.2f s", Timing.at(waits, .5), waits.maxOrNull() ?: 0f))
         appendLine(String.format(Locale.US, "per frame: middle %.1f ms, slowest 1%% %.1f ms; search %.1f ms; flight fit %.1f ms", r.perFrame, r.slow, r.find, r.solve))
         appendLine(String.format(Locale.US, "busy %.0f%%, most it fell behind %.2f s, reading the video %.1f ms a frame", r.busy * 100, r.behind, r.decode))
         appendLine("batter ${if (leftHanded) "left" else "right"}-handed, field: " + if (field.fielders.toSet() == Field.standard.fielders.toSet()) "standard" else field.fielders.joinToString { String.format(Locale.US, "%s %.0f deg %.0f m", it.name, it.angle, it.distance) })
         appendLine("${r.frames} frames, ${r.cracks} cracks heard, ${r.answers.size} shots")
+        stats?.let { appendLine(it()) }
         appendLine("shot,time_s,result,speed_kmh,angle,lift,region,lands_m,points,score,delay_s")
         r.answers.forEachIndexed { i, a ->
             val p = a.result

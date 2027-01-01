@@ -58,8 +58,8 @@ object VideoCheck {
 
     /** Moments looked at, the fewest with a batter in them that count, and how one-sided the vote has to be. */
     private const val LOOKS = 20
-    private const val VOTES = 6
-    private const val CLEAR = .2
+    const val VOTES = 6
+    const val CLEAR = .2
 
     /**
      * Looks through the video for a batter where one should be, and which way they bat. From behind the bowler a left-hander's

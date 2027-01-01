@@ -45,18 +45,24 @@ object Linker {
         val best = Best()
         var rival = 0.0
         val end = min(last, 63)
+        // at 30 pictures a second a hard hit may only be seen three times
+        val few = if ((13 until 40).count { it <= end && spots[it] == null } > 9) 3 else 4
         val t = IntArray(64); val q = arrayOfNulls<Spot>(64)
         val ft = DoubleArray(6); val fx = DoubleArray(6); val fy = DoubleArray(6)
         for (k in 13 until 22) for (a in spots[k].orEmpty()) {
             if (a.area < 20 || !camera.nearBat(a.x, a.y)) continue
-            for (dk in 1..2) {
-                if (k + dk > end) continue
+            // the next two pictures, even if the camera skipped some in between
+            var tries = 0
+            for (dk in 1..4) {
+                if (k + dk > end || spots[k + dk] == null) continue
+                if (++tries > 2) break
                 for (b in spots[k + dk].orEmpty()) {
                     val sp = hypot(b.x - a.x, b.y - a.y) / dk
                     if (sp < 4 || sp > 150) continue
                     t[0] = k; t[1] = k + dk; q[0] = a; q[1] = b
                     var n = 2; var miss = 0; var m = k + dk + 1
                     while (m <= end && miss < 4) {
+                        if (spots[m] == null) { m++; continue }
                         val i0 = max(0, n - 6); val tl = t[n - 1]; val l = q[n - 1]!!; val f = q[i0]!!
                         val px: Double; val py: Double
                         if (n < 4) {
@@ -77,7 +83,7 @@ object Linker {
                         if (hit != null && dd < (if (now < 15) 9 else 6) + .16 * now * (m - tl)) { t[n] = m; q[n] = hit; n++; miss = 0 } else miss++
                         m++
                     }
-                    if (n < 4) continue
+                    if (n < few) continue
                     // keep free flight only: a sudden turn or stop is the net or a bounce
                     val vx = DoubleArray(n - 1) { (q[it + 1]!!.x - q[it]!!.x) / (t[it + 1] - t[it]) }
                     val vy = DoubleArray(n - 1) { (q[it + 1]!!.y - q[it]!!.y) / (t[it + 1] - t[it]) }

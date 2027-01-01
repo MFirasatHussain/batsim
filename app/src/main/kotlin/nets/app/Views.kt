@@ -35,6 +35,8 @@ class PictureView(context: Context) : View(context) {
     /** Row of the batter's feet and column of the middle of the pitch, in full-size pixels. */
     var feet = 1090f; var middle = 480f
     private var grabbed = 0
+    /** True once the feet line has been moved by hand. */
+    var placed = false; private set
 
     fun show(rgb: IntArray) { bitmap.setPixels(rgb, 0, HW, 0, 0, HW, HH); filled = true; invalidate() }
     fun clear() { filled = false; track = emptyList(); invalidate() }
@@ -69,6 +71,7 @@ class PictureView(context: Context) : View(context) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> grabbed = if (abs(e.y - py(feet.toDouble())) < abs(e.x - px(middle.toDouble()))) 1 else 2
             MotionEvent.ACTION_MOVE -> {
+                if (grabbed == 1) placed = true
                 if (grabbed == 1) feet = ((e.y - box.top) / k + TOP).coerceIn(800f, 1500f) else middle = ((e.x - box.left) / k).coerceIn(250f, 830f)
                 invalidate()
             }

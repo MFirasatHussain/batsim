@@ -5,8 +5,8 @@ import kotlin.math.sqrt
 
 /** Listens for the crack of the bat, 5 milliseconds at a time. */
 class Ear(private val jump: Double = 14.0, private val floor: Double = -46.0) {
-    /** Time of the crack in frames since the start, and how loud it was in dB. */
-    class Crack(val frame: Double, val loud: Double)
+    /** Time of the crack in frames since the start, and how loud it was in dB. [soft] ones only count if a ball has just reached the bat. */
+    class Crack(val frame: Double, val loud: Double, val soft: Boolean = false, val rise: Double = 99.0)
 
     // keeps 1.5 to 10 kHz, where a bat is loud and voices and wind are not
     private val sos = arrayOf(
@@ -41,10 +41,16 @@ class Ear(private val jump: Double = 14.0, private val floor: Double = -46.0) {
             if (n > 20 && seen >= quiet && e > floor && e > median(past.copyOf(n)) + jump) {
                 (out ?: ArrayList<Crack>().also { out = it }) += Crack(seen * 240.0 / RATE * FPS, e)
                 quiet = seen + 24                       // ignore the next 0.12 s
-            }
+            } else if (n > 20 && seen >= quiet && e > SOFT_FLOOR && e > median(past.copyOf(n)) + SOFT_JUMP && e > before(3) + 8)
+                (out ?: ArrayList<Crack>().also { out = it }) += Crack(seen * 240.0 / RATE * FPS, e, true, e - median(past.copyOf(n)))
             past[seen % 160] = e
             seen++
         }
         return out ?: emptyList()
     }
+
+    /** The loudest of the last [k] moments but one, because a knock builds up over about 5 ms. */
+    private fun before(k: Int): Double { var m = -200.0; for (i in 2..k + 1) m = maxOf(m, past[Math.floorMod(seen - i, 160)]); return m }
+
+    private companion object { const val SOFT_FLOOR = -51.5; const val SOFT_JUMP = 24.0 }
 }
